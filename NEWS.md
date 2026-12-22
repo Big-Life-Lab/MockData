@@ -1,3 +1,21 @@
+# MockData (development version)
+
+## New features
+
+- `create_mock_data()` gains `column_names`. Use `column_names = "source"` to
+  name columns after the source variables in `variableStart`, so that
+  `recodeflow::rec_with_table()` can recode the mock data. The default,
+  `"harmonized"`, is unchanged. (#67)
+
+## Bug fixes
+
+- Missing-code ranges with decimals, such as `[999.97,999.99]`, now expand to
+  their individual codes. They used to stop generation of the whole dataset.
+  On a variable with `rType = "integer"` they are still an error, because the
+  codes would be rounded. (#69)
+- A variable that is derived in one database but not in another is now generated
+  where it is not derived. It used to be excluded everywhere. (#70)
+
 # MockData 0.5.0 (2026-09-27)
 
 ## Breaking changes

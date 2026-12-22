@@ -11,7 +11,8 @@ create_mock_data(
   n = 1000,
   seed = NULL,
   validate = TRUE,
-  verbose = FALSE
+  verbose = FALSE,
+  column_names = c("harmonized", "source")
 )
 }
 \arguments{
@@ -51,9 +52,14 @@ generation. When FALSE, those errors are converted to warnings and the
 affected variable is skipped.}
 
 \item{verbose}{Logical. Whether to print progress messages (default FALSE).}
+
+\item{column_names}{Character. \code{"harmonized"} (default) names each column
+after its \code{variable}. \code{"source"} uses the name in \code{variableStart}, which is
+the name \code{recodeflow::rec_with_table()} looks for. See Details.}
 }
 \value{
-Data frame with n rows and one column per enabled variable. When the
+Data frame with n rows and one column per enabled variable (fewer
+when \code{column_names = "source"} and variables share a source). When the
 v0.4 \code{mock_spec} path is used, the result also carries a
 \code{mockdata_diagnostics} attribute from \code{\link[=postprocess_mock_data]{postprocess_mock_data()}}. Legacy
 fallback paths return plain data frames without that attribute.
@@ -100,6 +106,13 @@ filtering.
 - Merge result into data frame
 \item Return complete dataset
 }
+
+\strong{Source names}: With \code{column_names = "source"}, the name comes from
+\code{variableStart} in \code{variable_details}, or in \code{variables} if the details have
+none. An entry for the database (\code{cycle1::SMKA_1}) is used before a default
+(\verb{[SMK]}). When several variables share a source, the first is returned and a
+message lists the others. A variable with a blank \code{variableStart}, or one
+that combines several source variables, keeps its own name.
 
 \strong{Fallback mode}: If variable_details = NULL, uses simple default generators
 for enabled variables (two-category categorical values, continuous values from

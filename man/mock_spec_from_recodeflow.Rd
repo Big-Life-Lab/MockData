@@ -46,8 +46,9 @@ returns a validated specification; it does not generate data.
 This adapter preserves recodeflow semantics instead of treating metadata as a
 generic table. It uses exact role and \code{databaseStart} token matching, parses
 valid ranges from \code{recStart}, classifies missing codes from \code{recEnd} values
-that begin with \verb{NA::} (expanding an integer range such as \verb{[997,999]} into
-its individual codes, with the row's proportion split equally), preserves
+that begin with \verb{NA::} (expanding a range such as \verb{[997,999]} or
+\verb{[999.97,999.99]} into its individual codes, at the number of decimals
+written, with the row's proportion split equally), preserves
 categorical levels and proportions, carries
 \verb{garbage_*} settings into \code{garbage_rules}, and builds a survival date
 (\code{\link[=mock_spec_survival]{mock_spec_survival()}}) from any date row that sets \code{anchor}, reading
@@ -57,7 +58,8 @@ an error.
 
 By default, variables identified by \verb{DerivedVar::} or \verb{Func::} rows are
 excluded because they should be evaluated after raw mock variables are
-generated. Set \code{exclude_derived = FALSE} only when you want those rows to
+generated. When \code{databaseStart} is given, only that database's rows count, so
+a variable that is derived in another database is still included. Set \code{exclude_derived = FALSE} only when you want those rows to
 appear in the adapter input and fail or be handled by later formula support.
 
 CSV path inputs are read with \code{stringsAsFactors = FALSE},

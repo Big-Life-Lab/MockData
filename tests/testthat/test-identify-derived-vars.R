@@ -273,3 +273,44 @@ test_that("get_raw_var_dependencies() works with minimal-example BMI_derived", {
 
   expect_equal(sort(result), c("height", "weight"))
 })
+
+# Derived status depends on the database (#70) ---------------------------------
+
+derived_in_one_cycle <- function() {
+  list(
+    variables = data.frame(
+      variable = c("edu", "sex", "bmi"), variableType = "Categorical", rType = "factor",
+      role = "enabled", databaseStart = "cycle1, cycle2", stringsAsFactors = FALSE
+    ),
+    details = data.frame(
+      variable = c("edu", "edu", "edu", "sex", "sex", "bmi"),
+      databaseStart = c("cycle1", "cycle1", "cycle2", rep("cycle1, cycle2", 3)),
+      recStart = c("1", "2", "N/A", "1", "2", "N/A"),
+      recEnd = c("1", "2", "Func::derive_edu", "1", "2", "Func::derive_bmi"),
+      stringsAsFactors = FALSE
+    )
+  )
+}
+
+test_that("a variable derived only in another database is generated (#70)", {
+  md <- derived_in_one_cycle()
+  expect_message(
+    one <- create_mock_data("cycle1", md$variables, md$details, n = 5, seed = 1),
+    "Excluding derived recodeflow variable\\(s\\): bmi"
+  )
+  expect_named(one, c("edu", "sex"))
+  two <- suppressMessages(create_mock_data("cycle2", md$variables, md$details, n = 5, seed = 1))
+  expect_named(two, "sex")
+})
+
+test_that("the legacy generator uses the same rule (#70)", {
+  md <- derived_in_one_cycle()
+  one <- suppressMessages(create_mock_data("cycle1", md$variables, md$details, n = 5, seed = 1, validate = FALSE))
+  expect_named(one, c("edu", "sex"))
+})
+
+test_that("with no database requested, any derived row excludes the variable", {
+  md <- derived_in_one_cycle()
+  spec <- suppressMessages(mock_spec_from_recodeflow(md$variables, md$details))
+  expect_named(spec$variables, "sex")
+})

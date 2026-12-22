@@ -225,14 +225,35 @@
   stop("Variable '", variable, "' has no parseable ", kind, " range in recStart.", call. = FALSE)
 }
 
+# Largest number of codes that one decimal range may expand to.
+.max_missing_codes <- 1000
+
 #' @noRd
-.expand_range_missing_codes <- function(codes, proportions, variable) {
-  # #58: recodeflow writes grouped missing codes in range notation, e.g.
-  # "[997,999]" for don't know / refusal / not stated. Expand an integer range
-  # into its individual codes, splitting the row's proportion equally (the
-  # legacy generators draw uniformly within the range). Any other bracketed
-  # code cannot be inserted as a value, so fail naming the variable rather
-  # than writing the literal string into the data.
+# The codes in a closed decimal range, at the precision written: "[99.7,99.9]"
+# gives 99.7, 99.8 and 99.9. Counting in whole units and rounding avoids
+# floating-point error. Returns NULL if the codes cannot be listed.
+.decimal_range_codes <- function(code) {
+  ends <- trimws(strsplit(gsub("^\\[|\\]$", "", code), "[,;]")[[1]])
+  if (!grepl("^\\[.*\\]$", code) || length(ends) != 2 ||
+      !all(grepl("^-?[0-9]+(\\.[0-9]+)?$", ends))) {
+    return(NULL)
+  }
+  digits <- max(nchar(sub("^[^.]*\\.?", "", ends)))
+  units <- round(as.numeric(ends) * 10^digits)
+  if (units[2] < units[1] || units[2] - units[1] >= .max_missing_codes) {
+    return(NULL)
+  }
+  as.character(round(seq(units[1], units[2]) / 10^digits, digits))
+}
+
+#' @noRd
+.expand_range_missing_codes <- function(codes, proportions, variable, rtype = "double") {
+  # #58, #69: recodeflow writes grouped missing codes in range notation, e.g.
+  # "[997,999]" or "[999.97,999.99]" for don't know / refusal / not stated.
+  # Expand the range into its individual codes, splitting the row's proportion
+  # equally (the legacy generators draw uniformly within the range). Any other
+  # bracketed code cannot be inserted as a value, so fail naming the variable
+  # rather than writing the literal string into the data.
   codes <- as.character(codes)
   expanded_codes <- character(0)
   expanded_proportions <- numeric(0)
@@ -244,16 +265,25 @@
       next
     }
     parsed <- parse_range_notation(code)
-    if (is.null(parsed) || !identical(parsed$type, "integer") ||
-        length(parsed$values) == 0) {
+    is_integer <- !is.null(parsed) && identical(parsed$type, "integer")
+    values <- if (is_integer) as.character(parsed$values) else .decimal_range_codes(code)
+    if (length(values) == 0) {
       stop(
         "Variable '", variable, "' has a range missing code '", code,
-        "' that is not an integer range. Write it as an integer range such ",
-        "as [997,999], or list each code on its own row.",
+        "' that cannot be listed as separate codes. Write it as a closed ",
+        "range such as [997,999] or [999.7,999.9], with at most ",
+        .max_missing_codes, " decimal codes, or list each code on its own row.",
         call. = FALSE
       )
     }
-    values <- as.character(parsed$values)
+    if (!is_integer && rtype == "integer") {
+      stop(
+        "Variable '", variable, "' has decimal missing codes '", code,
+        "', but its rType is integer, so they would be rounded. ",
+        "Use rType = \"double\", or write whole-number codes.",
+        call. = FALSE
+      )
+    }
     expanded_codes <- c(expanded_codes, values)
     expanded_proportions <- c(
       expanded_proportions,
@@ -264,7 +294,7 @@
 }
 
 #' @noRd
-.recodeflow_missing <- function(details, variable = "<unknown>") {
+.recodeflow_missing <- function(details, variable = "<unknown>", rtype = "double") {
   if (is.null(details) || nrow(details) == 0 || !"recEnd" %in% names(details)) {
     return(list(codes = character(0), proportions = numeric(0)))
   }
@@ -285,7 +315,8 @@
   .expand_range_missing_codes(
     missing_rows$recStart,
     as.numeric(proportions),
-    variable
+    variable,
+    rtype
   )
 }
 
@@ -382,7 +413,7 @@
   kind <- .recodeflow_variable_kind(var_row)
   rtype <- .recodeflow_rtype(var_row, kind)
   provenance <- .recodeflow_provenance(variable, databaseStart)
-  missing <- .recodeflow_missing(details, variable)
+  missing <- .recodeflow_missing(details, variable, rtype)
   garbage_rules <- .recodeflow_garbage_rules(var_row)
 
   # Formula-type construction takes precedence over the kind dispatch below
@@ -413,7 +444,8 @@
     categorical_missing <- .expand_range_missing_codes(
       names(proportions$missing),
       as.numeric(unlist(proportions$missing, use.names = FALSE)),
-      variable
+      variable,
+      rtype
     )
 
     return(mock_spec_categorical(
@@ -512,8 +544,9 @@
 #' This adapter preserves recodeflow semantics instead of treating metadata as a
 #' generic table. It uses exact role and `databaseStart` token matching, parses
 #' valid ranges from `recStart`, classifies missing codes from `recEnd` values
-#' that begin with `NA::` (expanding an integer range such as `[997,999]` into
-#' its individual codes, with the row's proportion split equally), preserves
+#' that begin with `NA::` (expanding a range such as `[997,999]` or
+#' `[999.97,999.99]` into its individual codes, at the number of decimals
+#' written, with the row's proportion split equally), preserves
 #' categorical levels and proportions, carries
 #' `garbage_*` settings into `garbage_rules`, and builds a survival date
 #' ([mock_spec_survival()]) from any date row that sets `anchor`, reading
@@ -523,7 +556,8 @@
 #'
 #' By default, variables identified by `DerivedVar::` or `Func::` rows are
 #' excluded because they should be evaluated after raw mock variables are
-#' generated. Set `exclude_derived = FALSE` only when you want those rows to
+#' generated. When `databaseStart` is given, only that database's rows count, so
+#' a variable that is derived in another database is still included. Set `exclude_derived = FALSE` only when you want those rows to
 #' appear in the adapter input and fail or be handled by later formula support.
 #'
 #' CSV path inputs are read with `stringsAsFactors = FALSE`,
@@ -604,7 +638,12 @@ mock_spec_from_recodeflow <- function(variables,
   }
 
   if (isTRUE(exclude_derived) && !is.null(variable_details)) {
-    derived <- identify_derived_vars(variables, variable_details)
+    # A variable can be derived in one database and asked directly in another
+    # (#70), so only the requested database's rows count.
+    derived <- identify_derived_vars(
+      variables,
+      .filter_recodeflow_by_database(variable_details, databaseStart)
+    )
 
     # D6 carve-out (#39, Phase A): a DerivedVar::/Func:: variable carrying a
     # non-blank mockFormula is intentionally generated by
