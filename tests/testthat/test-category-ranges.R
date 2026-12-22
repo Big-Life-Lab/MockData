@@ -1,0 +1,60 @@
+# Category ranges such as "[3,5]" become separate codes, so that no generated
+# value is the text of a range (#68).
+
+category_metadata <- function(rec_start, rec_end = seq_along(rec_start), ...) {
+  list(
+    variables = data.frame(
+      variable = "a", variableType = "Categorical", rType = "factor",
+      role = "enabled", stringsAsFactors = FALSE
+    ),
+    details = data.frame(
+      variable = "a", recStart = rec_start, recEnd = as.character(rec_end), ...,
+      stringsAsFactors = FALSE
+    )
+  )
+}
+
+category_spec <- function(...) {
+  md <- category_metadata(...)
+  mock_spec_from_recodeflow(md$variables, md$details)$variables$a
+}
+
+test_that("a whole-number range becomes its codes and shares its proportion", {
+  a <- category_spec(c("1", "2", "[3,5]"), proportion = c(0.4, 0.3, 0.3))
+  expect_equal(a$levels, c("1", "2", "3", "4", "5"))
+  expect_equal(a$proportions, c(0.4, 0.3, 0.1, 0.1, 0.1))
+})
+
+test_that("open ends are left out", {
+  expect_equal(category_spec(c("[3,6)", "[6,8)", "(8,10]"))$levels, c("3", "4", "5", "6", "7", "9", "10"))
+})
+
+test_that("decimal ranges use the precision written", {
+  expect_equal(category_spec(c("[0,0.3)", "[0.3,0.5]"))$levels, c("0", "0.1", "0.2", "0.3", "0.4", "0.5"))
+})
+
+test_that("a range with very many codes gives a limited number, all inside it", {
+  levels <- as.numeric(category_spec(c("[-0.00566,0.02152)", "[0.02152,0.0487]"))$levels)
+  expect_lte(length(levels), 200)
+  expect_true(all(levels >= -0.00566 & levels <= 0.0487))
+  expect_equal(min(levels), -0.00566)
+  expect_equal(max(levels), 0.0487)
+})
+
+test_that("an unbounded range gives codes at its finite end", {
+  levels <- as.numeric(category_spec(c("[0,3)", "[3,inf)"))$levels)
+  expect_true(all(is.finite(levels)))
+  expect_true(3 %in% levels)
+})
+
+test_that("a missing code inside a category range is not drawn as a valid code", {
+  a <- category_spec(c("[1,9]", "7"), c("1", "NA::a"), proportion = c(0.9, 0.1))
+  expect_false("7" %in% a$levels)
+  expect_equal(a$missing_codes, "7")
+})
+
+test_that("a code listed twice is one level with the combined proportion", {
+  a <- category_spec(c("1", "[1,2]"), proportion = c(0.5, 0.5))
+  expect_equal(a$levels, c("1", "2"))
+  expect_equal(a$proportions, c(0.75, 0.25))
+})

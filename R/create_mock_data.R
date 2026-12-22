@@ -271,9 +271,15 @@
 #' **Source names**: With `column_names = "source"`, the name comes from
 #' `variableStart` in `variable_details`, or in `variables` if the details have
 #' none. An entry for the database (`cycle1::SMKA_1`) is used before a default
-#' (`[SMK]`). When several variables share a source, the first is returned and a
-#' message lists the others. A variable with a blank `variableStart`, or one
-#' that combines several source variables, keeps its own name.
+#' (`[SMK]`). A variable with a blank `variableStart`, or one that combines
+#' several source variables, keeps its own name. Columns of numeric codes are
+#' returned as numbers, as in survey files, because `rec_with_table()` reads a
+#' factor by the position of its levels.
+#'
+#' When several variables share a source, one column is returned and a message
+#' lists the others. Its values come from the variable that the others can read
+#' best, whatever the order of the worksheet. A warning names any variable that
+#' cannot read some of the values.
 #'
 #' **Fallback mode**: If variable_details = NULL, uses simple default generators
 #' for enabled variables (two-category categorical values, continuous values from

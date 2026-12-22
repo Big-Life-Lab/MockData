@@ -290,7 +290,10 @@
     }
     parsed <- parse_range_notation(code)
     is_integer <- !is.null(parsed) && identical(parsed$type, "integer")
-    values <- if (is_integer) as.character(parsed$values) else .decimal_range_codes(code)
+    # "[997.0,999.0]" parses as whole numbers, but it was written in tenths. An
+    # integer variable cannot hold tenths, so it keeps the whole numbers.
+    whole_codes <- is_integer && (rtype == "integer" || !grepl(".", code, fixed = TRUE))
+    values <- if (whole_codes) as.character(parsed$values) else .decimal_range_codes(code)
     if (length(values) == 0) {
       stop(
         "Variable '", variable, "' has a range missing code '", code,
@@ -315,6 +318,78 @@
     )
   }
   list(codes = expanded_codes, proportions = expanded_proportions)
+}
+
+# Largest number of codes drawn from one category range.
+.max_category_codes <- 100
+
+#' @noRd
+# Codes inside a category range such as "[3,5]", "[3,6)" or "[0.5,1.5)", at the
+# precision written. A range with more codes than the limit gives evenly spaced
+# ones, and an unbounded range gives the code at its finite end. Text that is
+# not a numeric range is returned as it is.
+.category_range_codes <- function(code) {
+  number <- "(-?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+|[Ii]nf))"
+  pattern <- paste0("^([[(])\\s*", number, "\\s*[,;]\\s*", number, "\\s*([])])$")
+  parts <- regmatches(code, regexec(pattern, code, perl = TRUE))[[1]]
+  if (length(parts) == 0) {
+    return(code)
+  }
+  ends <- as.numeric(parts[3:4])
+  if (all(is.infinite(ends)) || ends[2] < ends[1]) {
+    return(code)
+  }
+  open <- c(parts[2] == "(", parts[5] == ")")
+  digits <- max(nchar(sub("^[^.]*\\.?", "", parts[3:4][is.finite(ends)])))
+  if (is.infinite(ends[1])) {
+    ends[1] <- ends[2] - 10^-digits * open[2]
+    open[1] <- FALSE
+  } else if (is.infinite(ends[2])) {
+    ends[2] <- ends[1] + 10^-digits * open[1]
+    open[2] <- FALSE
+  }
+
+  # "(3,4)" has no whole number inside it, so try finer steps.
+  for (places in digits + 0:2) {
+    units <- round(ends * 10^places) + c(open[1], -open[2])
+    if (units[1] > units[2]) next
+    steps <- if (units[2] - units[1] < .max_category_codes) {
+      seq(units[1], units[2])
+    } else {
+      round(seq(units[1], units[2], length.out = .max_category_codes))
+    }
+    codes <- unique(as.character(round(steps / 10^places, places)))
+    # Writing a long decimal as text can round it onto an open end.
+    values <- as.numeric(codes)
+    inside <- (values > ends[1] | (!open[1] & values == ends[1])) &
+      (values < ends[2] | (!open[2] & values == ends[2]))
+    if (any(inside)) {
+      return(codes[inside])
+    }
+  }
+  code
+}
+
+#' @noRd
+# Replace category ranges by their codes (#68). Each row's proportion is shared
+# equally among its codes. A missing code inside a range is not a valid code.
+.expand_category_codes <- function(categories, proportions, missing_codes) {
+  categories <- trimws(as.character(categories))
+  codes <- lapply(categories, function(category) {
+    values <- .category_range_codes(category)
+    if (identical(values, category)) {
+      return(category)
+    }
+    valid <- values[!values %in% missing_codes]
+    if (length(valid) > 0) valid else values
+  })
+  shares <- rep(proportions / lengths(codes), lengths(codes))
+  codes <- unlist(codes)
+  levels <- unique(codes)
+  list(
+    levels = levels,
+    proportions = vapply(levels, function(level) sum(shares[codes == level]), numeric(1), USE.NAMES = FALSE)
+  )
 }
 
 #' @noRd
@@ -471,11 +546,14 @@
       variable,
       rtype
     )
+    valid <- .expand_category_codes(
+      proportions$categories, proportions$category_proportions, categorical_missing$codes
+    )
 
     return(mock_spec_categorical(
       name = variable,
-      levels = proportions$categories,
-      proportions = proportions$category_proportions,
+      levels = valid$levels,
+      proportions = valid$proportions,
       rtype = rtype,
       missing_codes = categorical_missing$codes,
       missing_proportions = categorical_missing$proportions,
@@ -570,7 +648,9 @@
 #' valid ranges from `recStart`, classifies missing codes from `recEnd` values
 #' that begin with `NA::` (expanding a range such as `[997,999]` or
 #' `[999.97,999.99]` into its individual codes, at the number of decimals
-#' written, with the row's proportion split equally), preserves
+#' written, with the row's proportion split equally), expands category ranges
+#' such as `[3,5]` or `[3,6)` into codes in the same way (at most 100 evenly
+#' spaced codes for each range), preserves other
 #' categorical levels and proportions, carries
 #' `garbage_*` settings into `garbage_rules`, and builds a survival date
 #' ([mock_spec_survival()]) from any date row that sets `anchor`, reading
