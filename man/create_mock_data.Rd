@@ -110,9 +110,15 @@ filtering.
 \strong{Source names}: With \code{column_names = "source"}, the name comes from
 \code{variableStart} in \code{variable_details}, or in \code{variables} if the details have
 none. An entry for the database (\code{cycle1::SMKA_1}) is used before a default
-(\verb{[SMK]}). When several variables share a source, the first is returned and a
-message lists the others. A variable with a blank \code{variableStart}, or one
-that combines several source variables, keeps its own name.
+(\verb{[SMK]}). A variable with a blank \code{variableStart}, or one that combines
+several source variables, keeps its own name. Columns of numeric codes are
+returned as numbers, as in survey files, because \code{rec_with_table()} reads a
+factor by the position of its levels.
+
+When several variables share a source, one column is returned and a message
+lists the others. Its values come from the variable that the others can read
+best, whatever the order of the worksheet. A warning names any variable that
+cannot read some of the values.
 
 \strong{Fallback mode}: If variable_details = NULL, uses simple default generators
 for enabled variables (two-category categorical values, continuous values from

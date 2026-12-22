@@ -48,7 +48,9 @@ generic table. It uses exact role and \code{databaseStart} token matching, parse
 valid ranges from \code{recStart}, classifies missing codes from \code{recEnd} values
 that begin with \verb{NA::} (expanding a range such as \verb{[997,999]} or
 \verb{[999.97,999.99]} into its individual codes, at the number of decimals
-written, with the row's proportion split equally), preserves
+written, with the row's proportion split equally), expands category ranges
+such as \verb{[3,5]} or \verb{[3,6)} into codes in the same way (at most 100 evenly
+spaced codes for each range), preserves other
 categorical levels and proportions, carries
 \verb{garbage_*} settings into \code{garbage_rules}, and builds a survival date
 (\code{\link[=mock_spec_survival]{mock_spec_survival()}}) from any date row that sets \code{anchor}, reading
