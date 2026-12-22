@@ -6,21 +6,25 @@
   name columns after the source variables in `variableStart`, so that
   `recodeflow::rec_with_table()` can recode the mock data. Numeric codes are
   returned as numbers and not as factors. When variables share a source, the
-  values come from the one that the others can read best. The default is
-  `"harmonized"`. (#67)
+  values come from the one that covers the most of the codes they list. A
+  warning names any variable that cannot read some of the values, and it is an
+  error if two of them have no values in common. The default is `"harmonized"`.
+  (#67)
 - `create_mock_data()` and `mock_spec_from_recodeflow()` now try every variable
   before stopping. One error lists all the variables that cannot be generated,
   with the reason for each. They used to stop at the first. The error has class
   `mockdata_problems` and carries the list as a data frame. (#72)
-- Garbage settings are checked before any data are generated: the proportion,
-  whether the range can be read, and whether it suits the variable. Direct
-  `mock_spec()` calls are checked too. (#72)
+- Garbage settings are checked before any data are generated: the proportions,
+  alone and together, whether the range can be read and is in order, and whether
+  it suits the variable. Direct `mock_spec()` calls are checked too. A negative
+  proportion without a range used to be ignored and is now an error. (#72)
 
 ## Bug fixes
 
 - Category ranges, such as `[3,5]` or `[3,6)`, now give separate codes. The text
   of the range used to be written into the data. Seeded values change for
-  variables with such ranges. (#68)
+  variables with such ranges. A range with no codes inside it, such as `(3,3)`,
+  is now an error. (#68)
 - Missing-code ranges with decimals, such as `[999.97,999.99]`, now expand to
   their individual codes. They used to stop generation of the whole dataset.
   On a variable with `rType = "integer"` they are still an error, because the

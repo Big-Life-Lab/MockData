@@ -971,7 +971,7 @@ print.mock_spec_validation_result <- function(x, ...) {
     return(character(0)) # postprocess_mock_data() reports unnamed rules
   }
 
-  unlist(lapply(names(rules), function(name) {
+  errors <- unlist(lapply(names(rules), function(name) {
     proportion <- rules[[name]]$proportion
     range <- rules[[name]]$range
     if (is.null(proportion) || length(proportion) != 1 || is.na(proportion) ||
@@ -991,6 +991,13 @@ print.mock_spec_validation_result <- function(x, ...) {
         "'. Write it as a range such as [60,99]."
       ))
     }
+    limits <- as.numeric(c(parsed$min, parsed$max))
+    if (!all(is.finite(limits)) || limits[1] > limits[2]) {
+      return(paste0(
+        label, "has a garbage range '", range,
+        "' that needs a lower limit followed by a higher one, both finite."
+      ))
+    }
     is_date <- identical(parsed$type, "date")
     if (variable$type %in% c("date", "survival") && !is_date) {
       return(paste0(label, "is a date, but its garbage range '", range, "' is not in dates."))
@@ -1000,6 +1007,18 @@ print.mock_spec_validation_result <- function(x, ...) {
     }
     NULL
   }))
+  if (length(errors) > 0) {
+    return(errors)
+  }
+
+  total <- sum(vapply(rules, function(rule) {
+    proportion <- rule$proportion
+    if (length(proportion) != 1 || is.na(proportion)) 0 else as.numeric(proportion)
+  }, numeric(1)))
+  if (total > 1 + .mock_spec_probability_tolerance) {
+    return(paste0(label, "garbage proportions add up to more than 1 (", signif(total, 4), ")."))
+  }
+  character(0)
 }
 
 #' @noRd

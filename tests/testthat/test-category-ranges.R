@@ -58,3 +58,26 @@ test_that("a code listed twice is one level with the combined proportion", {
   expect_equal(a$levels, c("1", "2"))
   expect_equal(a$proportions, c(0.75, 0.25))
 })
+
+test_that("an integer category uses whole numbers inside its range, or stops", {
+  integer_spec <- function(rec_start) {
+    md <- category_metadata(rec_start)
+    md$variables$rType <- "integer"
+    mock_spec_from_recodeflow(md$variables, md$details)$variables$a
+  }
+  expect_equal(integer_spec(c("[0.5,2.5)", "(2.5,4)"))$levels, c("1", "2", "3"))
+  expect_error(integer_spec("(3,4)"), "'a'.*'\\(3,4\\)'.*no whole number")
+  expect_error(integer_spec("[0.2,0.8]"), "no whole number")
+})
+
+test_that("a category range without values stops", {
+  expect_error(category_spec("(3,3)"), "'a'.*'\\(3,3\\)'.*no values")
+  expect_error(category_spec("[5,3]"), "no values")
+})
+
+test_that("a category whose codes are all missing codes stops", {
+  expect_error(
+    category_spec(c("[1,2]", "[7,9]", "[7,9]"), c("1", "2", "NA::b")),
+    "'a'.*'\\[7,9\\]'.*missing codes"
+  )
+})

@@ -189,20 +189,31 @@ test_that("postprocess_mock_data rejects unnamed garbage rules", {
   )
 })
 
-test_that("postprocess_mock_data rejects impossible garbage requests", {
+test_that("garbage proportions above 1 in total are rejected when the spec is built", {
+  expect_error(
+    mock_continuous(
+      "age", range = c(18, 80), rtype = "integer",
+      garbage_rules = list(
+        low = list(proportion = 0.8, range = "[-10, -1]"),
+        high = list(proportion = 0.8, range = "[150, 200]")
+      )
+    ),
+    "garbage proportions add up to more than 1"
+  )
+})
+
+test_that("postprocess_mock_data rejects garbage that rounds up to too many rows", {
+  # Half of 3 rows rounds up to 2, twice.
   spec <- mock_continuous(
-    "age",
-    range = c(18, 85),
+    "age", range = c(18, 80), rtype = "integer",
     garbage_rules = list(
-      low = list(proportion = 0.8, range = "[-10, 0]"),
-      high = list(proportion = 0.8, range = "[150, 200]")
+      low = list(proportion = 0.5, range = "[-10, -1]"),
+      high = list(proportion = 0.5, range = "[150, 200]")
     )
   )
-  baseline <- generate_mock_data_native(spec, n = 10, seed = 51)
-
   expect_error(
-    postprocess_mock_data(baseline, spec, seed = 52),
-    "request more rows"
+    postprocess_mock_data(data.frame(age = 20:22), spec, seed = 1),
+    "garbage rules request more rows"
   )
 })
 

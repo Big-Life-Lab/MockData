@@ -325,10 +325,11 @@
 
 #' @noRd
 # Codes inside a category range such as "[3,5]", "[3,6)" or "[0.5,1.5)", at the
-# precision written. A range with more codes than the limit gives evenly spaced
-# ones, and an unbounded range gives the code at its finite end. Text that is
-# not a numeric range is returned as it is.
-.category_range_codes <- function(code) {
+# precision written, or whole numbers if `whole` is TRUE. A range with more
+# codes than the limit gives evenly spaced ones, and an unbounded range gives
+# the code at its finite end. Text that is not a numeric range is returned as it
+# is. A range with nothing inside it gives character(0).
+.category_range_codes <- function(code, whole = FALSE) {
   number <- "(-?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+|[Ii]nf))"
   pattern <- paste0("^([[(])\\s*", number, "\\s*[,;]\\s*", number, "\\s*([])])$")
   parts <- regmatches(code, regexec(pattern, code, perl = TRUE))[[1]]
@@ -336,11 +337,12 @@
     return(code)
   }
   ends <- as.numeric(parts[3:4])
-  if (all(is.infinite(ends)) || ends[2] < ends[1]) {
-    return(code)
-  }
   open <- c(parts[2] == "(", parts[5] == ")")
+  if (all(is.infinite(ends)) || ends[2] < ends[1] || (ends[1] == ends[2] && any(open))) {
+    return(character(0))
+  }
   digits <- max(nchar(sub("^[^.]*\\.?", "", parts[3:4][is.finite(ends)])))
+  if (whole) digits <- 0
   if (is.infinite(ends[1])) {
     ends[1] <- ends[2] - 10^-digits * open[2]
     open[1] <- FALSE
@@ -349,9 +351,9 @@
     open[2] <- FALSE
   }
 
-  # "(3,4)" has no whole number inside it, so try finer steps.
-  for (places in digits + 0:2) {
-    units <- round(ends * 10^places) + c(open[1], -open[2])
+  # "(3,4)" has no whole number inside it, so try finer steps if allowed.
+  for (places in if (whole) 0 else digits + 0:2) {
+    units <- c(ceiling(ends[1] * 10^places - 1e-6), floor(ends[2] * 10^places + 1e-6))
     if (units[1] > units[2]) next
     steps <- if (units[2] - units[1] < .max_category_codes) {
       seq(units[1], units[2])
@@ -359,7 +361,6 @@
       round(seq(units[1], units[2], length.out = .max_category_codes))
     }
     codes <- unique(as.character(round(steps / 10^places, places)))
-    # Writing a long decimal as text can round it onto an open end.
     values <- as.numeric(codes)
     inside <- (values > ends[1] | (!open[1] & values == ends[1])) &
       (values < ends[2] | (!open[2] & values == ends[2]))
@@ -367,21 +368,36 @@
       return(codes[inside])
     }
   }
-  code
+  character(0)
 }
 
 #' @noRd
 # Replace category ranges by their codes (#68). Each row's proportion is shared
 # equally among its codes. A missing code inside a range is not a valid code.
-.expand_category_codes <- function(categories, proportions, missing_codes) {
+.expand_category_codes <- function(categories, proportions, missing_codes, variable, rtype) {
   categories <- trimws(as.character(categories))
+  whole <- rtype == "integer"
   codes <- lapply(categories, function(category) {
-    values <- .category_range_codes(category)
+    values <- .category_range_codes(category, whole)
     if (identical(values, category)) {
       return(category)
     }
+    if (length(values) == 0) {
+      stop(
+        "Variable '", variable, "' has a category range '", category, "' with no ",
+        if (whole) "whole number" else "values", " inside it.",
+        call. = FALSE
+      )
+    }
     valid <- values[!values %in% missing_codes]
-    if (length(valid) > 0) valid else values
+    if (length(valid) == 0) {
+      stop(
+        "Variable '", variable, "' has a category range '", category,
+        "' in which every code is also one of its missing codes.",
+        call. = FALSE
+      )
+    }
+    valid
   })
   shares <- rep(proportions / lengths(codes), lengths(codes))
   codes <- unlist(codes)
@@ -481,7 +497,7 @@
   if (low_range == "[;]") {
     low_range <- ""
   }
-  if ((!is.na(low_prop) && low_prop > 0) || low_range != "") {
+  if ((!is.na(low_prop) && low_prop != 0) || low_range != "") {
     rules$low <- list(proportion = low_prop, range = low_range)
   }
 
@@ -490,7 +506,7 @@
   if (high_range == "[;]") {
     high_range <- ""
   }
-  if ((!is.na(high_prop) && high_prop > 0) || high_range != "") {
+  if ((!is.na(high_prop) && high_prop != 0) || high_range != "") {
     rules$high <- list(proportion = high_prop, range = high_range)
   }
 
@@ -547,7 +563,8 @@
       rtype
     )
     valid <- .expand_category_codes(
-      proportions$categories, proportions$category_proportions, categorical_missing$codes
+      proportions$categories, proportions$category_proportions,
+      categorical_missing$codes, variable, rtype
     )
 
     return(mock_spec_categorical(
