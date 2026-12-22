@@ -22,13 +22,34 @@
 }
 
 #' @noRd
-# Stop with a problem record attached, for .as_problem() to collect.
+# Conditions that carry a record, for .with_problem_log() to collect. Outside a
+# run, they behave like any other error, warning or message.
+.problem_condition <- function(record, type, text = .format_problems(record)) {
+  structure(
+    class = c("mockdata_problem", type, "condition"),
+    list(message = text, call = NULL, problem = record)
+  )
+}
+
+#' @noRd
 .stop_problem <- function(where, problem, cause = NA_character_, action = NA_character_) {
-  record <- .problem(where, problem, cause, action)
-  stop(structure(
-    class = c("mockdata_problem", "error", "condition"),
-    list(message = .format_problems(record), call = NULL, problem = record)
-  ))
+  stop(.problem_condition(.problem(where, problem, cause, action), "error"))
+}
+
+#' @noRd
+.warn_problem <- function(where, problem, cause = NA_character_, action = NA_character_) {
+  warning(.problem_condition(.problem(where, problem, cause, action, "warning"), "warning"))
+}
+
+#' @noRd
+# Record something the user should know that is not a fault. `text` is printed
+# as a message; with show = FALSE it is only recorded.
+.inform_problem <- function(where, problem, text, show = TRUE) {
+  condition <- .problem_condition(
+    .problem(where, problem, level = "info"), "message", paste0(text, "\n")
+  )
+  if (show) message(condition) else signalCondition(condition)
+  invisible(NULL)
 }
 
 #' @noRd
@@ -40,17 +61,26 @@
 }
 
 #' @noRd
-# The record for any error raised while working on `where`. An error that does
-# not name the variable (for example, one from base R) is marked as a failure.
-.as_problem <- function(error, where) {
-  if (inherits(error, "mockdata_problem")) {
-    return(error$problem)
+# The record for any error or warning. `where` is the variable being worked on.
+# If it is not known, the name is taken from text such as "Variable 'age' ...".
+# Text that does not name a known variable is marked as a failure of it.
+.as_problem <- function(condition, where = NULL) {
+  if (inherits(condition, "mockdata_problem")) {
+    return(condition$problem)
   }
-  text <- conditionMessage(error)
+  level <- if (inherits(condition, "warning")) "warning" else "error"
+  text <- conditionMessage(condition)
+  if (is.null(where)) {
+    pattern <- "^[^']*[Vv]ariable '([^']+)'.*$"
+    if (!grepl(pattern, text)) {
+      return(.problem(NA_character_, text, level = level))
+    }
+    where <- sub(pattern, "\\1", text)
+  }
   if (!grepl(paste0("'", where, "'"), text, fixed = TRUE)) {
     text <- paste0("failed: ", text)
   }
-  .problem(where, .without_variable_name(text, where))
+  .problem(where, .without_variable_name(text, where), level = level)
 }
 
 #' @noRd
@@ -59,42 +89,171 @@
   text <- apply(problems[c("problem", "cause", "action")], 1, function(parts) {
     paste(parts[!is.na(parts)], collapse = " ")
   })
-  quoted <- paste0("'", problems$where, "'")
   vapply(unique(text), function(line) {
-    names <- unique(quoted[text == line])
+    names <- unique(problems$where[text == line & !is.na(problems$where)])
+    quoted <- paste0("'", names, "'", recycle0 = TRUE)
     if (length(names) > 1) {
       return(paste0(
-        length(names), " variables (", paste(names, collapse = ", "), "): ", line
+        length(names), " variables (", paste(quoted, collapse = ", "), "): ", line
       ))
     }
-    if (grepl(names, line, fixed = TRUE)) line else paste0("Variable ", names, " ", line)
+    if (length(names) == 0 || grepl(quoted, line, fixed = TRUE)) {
+      return(line)
+    }
+    paste0("Variable ", quoted, " ", line)
   }, character(1), USE.NAMES = FALSE)
 }
 
 #' @noRd
-# Stop once for all the problems found among `total` variables. R cuts a
-# printed error at getOption("warning.length") bytes, so a longer list is also
+# The text of an error or warning about several problems. R cuts a printed
+# error or warning at getOption("warning.length") bytes, so longer text is also
 # printed as a message, which R does not cut.
-.stop_for_problems <- function(problems, total, advice = NULL) {
+.report_problems <- function(problems, header = NULL, advice = NULL) {
   lines <- .format_problems(problems)
   compose <- function(note = "") {
-    if (nrow(problems) == 1) {
+    if (is.null(header)) {
       return(paste(c(lines, advice), collapse = "\n"))
     }
-    header <- paste0(
-      length(unique(problems$where)), " of ", total,
-      " variables cannot be generated", note, ":"
-    )
-    paste(c(header, paste("-", lines), advice), collapse = "\n")
+    paste(c(paste0(header, note, ":"), paste("-", lines), advice), collapse = "\n")
   }
-
   text <- compose()
   if (nchar(text, "bytes") >= getOption("warning.length", 1000L)) {
     message(text)
     text <- compose(" (full list printed above)")
   }
-  stop(structure(
-    class = c("mockdata_problems", "error", "condition"),
+  text
+}
+
+#' @noRd
+# A condition of class mockdata_problems, which carries several records.
+.problems_condition <- function(problems, type, text) {
+  structure(
+    class = c("mockdata_problems", type, "condition"),
     list(message = text, call = NULL, problems = problems)
-  ))
+  )
+}
+
+#' @noRd
+# Stop once for all the problems found among `total` variables.
+.stop_for_problems <- function(problems, total, advice = NULL) {
+  header <- if (nrow(problems) > 1) {
+    paste0(length(unique(problems$where)), " of ", total, " variables cannot be generated")
+  }
+  stop(.problems_condition(problems, "error", .report_problems(problems, header, advice)))
+}
+
+#' @noRd
+# Warn once about the variables that the user asked to skip. The records keep
+# the level "error", because these variables are absent from the data.
+.warn_skipped <- function(problems, total) {
+  count <- length(unique(problems$where))
+  header <- paste0(
+    count, " of ", total, if (count == 1) {
+      " variables was skipped because it cannot be generated"
+    } else {
+      " variables were skipped because they cannot be generated"
+    }
+  )
+  warning(.problems_condition(problems, "warning", .report_problems(problems, header)))
+}
+
+#' @noRd
+# Run `expr` and collect the records of every problem on the way. Warnings are
+# held back and given once at the end, grouped. `finish` is called with
+# "completed" or "stopped", the records, and the data (NULL if stopped).
+.with_problem_log <- function(expr, finish = function(status, problems, data) NULL) {
+  problems <- NULL
+  add <- function(records) problems <<- rbind(problems, records)
+  close <- function(status, data = NULL) {
+    finish(status, problems, data)
+    held <- problems[problems$level == "warning", , drop = FALSE]
+    if (NROW(held) > 0) {
+      header <- if (length(.format_problems(held)) > 1) "Problems found while generating mock data"
+      warning(.problems_condition(held, "warning", .report_problems(held, header)))
+    }
+  }
+
+  # These handlers listen without unwinding, so an error keeps its traceback.
+  data <- withCallingHandlers(
+    expr,
+    warning = function(w) {
+      if (inherits(w, "mockdata_problems")) {
+        add(w$problems)
+      } else {
+        add(.as_problem(w))
+        invokeRestart("muffleWarning")
+      }
+    },
+    message = function(m) {
+      if (inherits(m, "mockdata_problem")) add(m$problem)
+    },
+    error = function(e) {
+      add(if (inherits(e, "mockdata_problems")) e$problems else .as_problem(e))
+      close("stopped")
+    }
+  )
+  attr(data, "mockdata_problems") <- problems
+  close("completed", data)
+  data
+}
+
+#' List the problems found while generating mock data
+#'
+#' `mock_data_problems()` returns one row for each problem that
+#' [create_mock_data()] met, from the data it returned or from the error it
+#' stopped with.
+#'
+#' @param x A data frame from [create_mock_data()], or an error caught with
+#'   [tryCatch()].
+#'
+#' @return A data frame with one row per problem, and no rows if there were
+#'   none. The columns are:
+#'   \describe{
+#'     \item{level}{`"error"` (the variable was not generated), `"warning"`
+#'       (generated, but check it) or `"info"`.}
+#'     \item{where}{The variable, or `NA` if the problem is not about one.}
+#'     \item{problem}{What is wrong.}
+#'     \item{cause}{The likely cause, or `NA`.}
+#'     \item{action}{What to do, or `NA`.}
+#'   }
+#'
+#' @details
+#' The records are stored as an attribute of the data frame. Subsetting and some
+#' other operations drop attributes, so read the records first.
+#'
+#' @examples
+#' variables <- data.frame(
+#'   variable = c("age", "years"),
+#'   variableType = "Continuous",
+#'   rType = "double",
+#'   role = "enabled"
+#' )
+#' details <- data.frame(
+#'   variable = c("age", "years"),
+#'   recStart = c("[18,85]", "copy"),
+#'   recEnd = "copy"
+#' )
+#'
+#' # "years" has no range, so the run stops.
+#' stopped <- tryCatch(
+#'   create_mock_data("cycle1", variables, details, n = 5),
+#'   error = identity
+#' )
+#' mock_data_problems(stopped)
+#'
+#' @family generators
+#' @seealso [create_mock_data()]
+#' @export
+mock_data_problems <- function(x) {
+  if (is.data.frame(x)) {
+    problems <- attr(x, "mockdata_problems", exact = TRUE)
+    return(problems %||% .problem("", "")[0, ])
+  }
+  if (inherits(x, "mockdata_problems")) {
+    return(x$problems)
+  }
+  if (inherits(x, "error")) {
+    return(.as_problem(x))
+  }
+  stop("x must be a data frame or an error.", call. = FALSE)
 }

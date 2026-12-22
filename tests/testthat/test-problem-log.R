@@ -1,0 +1,271 @@
+# Problem records for a whole run: grouped warnings, skipping, the accessor and
+# the run file. See development/plans/2026-12-22-logging-proposal.md.
+
+log_variables <- function(names, types = "Continuous", ...) {
+  data.frame(
+    variable = names, variableType = types,
+    rType = ifelse(types == "Categorical", "factor", ifelse(types == "Date", "date", "double")),
+    role = "enabled", databaseStart = "cycle1", ..., stringsAsFactors = FALSE
+  )
+}
+
+log_details <- function(names, rec_start, rec_end = "copy", ...) {
+  data.frame(
+    variable = names, databaseStart = "cycle1", recStart = rec_start,
+    recEnd = rec_end, ..., stringsAsFactors = FALSE
+  )
+}
+
+# "age" is fine; "years_a" has no range.
+mixed_variables <- log_variables(c("age", "years_a"))
+mixed_details <- log_details(c("age", "years_a"), c("[18,85]", "copy"))
+
+# Two categorical variables whose proportions add to 0.8.
+uneven_variables <- log_variables(c("sex", "smoke"), "Categorical")
+uneven_details <- log_details(
+  rep(c("sex", "smoke"), each = 2), c("1", "2", "1", "2"), c("1", "2", "1", "2"),
+  proportion = 0.4
+)
+
+run <- function(variables, details, ...) {
+  create_mock_data("cycle1", variables, details, n = 20, seed = 1, ...)
+}
+
+catch_warnings <- function(expr) {
+  texts <- character(0)
+  value <- withCallingHandlers(expr, warning = function(w) {
+    texts <<- c(texts, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  })
+  list(value = value, warnings = texts)
+}
+
+# ---- Grouped warnings --------------------------------------------------------
+
+test_that("warnings are given once, at the end, with shared problems on one line", {
+  result <- catch_warnings(run(uneven_variables, uneven_details))
+
+  expect_length(result$warnings, 1)
+  expect_match(result$warnings, "2 variables ('sex', 'smoke')", fixed = TRUE)
+  expect_match(result$warnings, "sum to 0.8", fixed = TRUE)
+})
+
+test_that("warnings are still given when the run then stops", {
+  variables <- rbind(uneven_variables, mixed_variables)
+  details <- rbind(uneven_details, transform(mixed_details, proportion = NA))
+  texts <- character(0)
+  err <- tryCatch(
+    withCallingHandlers(run(variables, details), warning = function(w) {
+      texts <<- c(texts, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }),
+    error = identity
+  )
+
+  expect_s3_class(err, "mockdata_problems")
+  expect_length(texts, 1)
+  expect_match(texts, "sum to 0.8", fixed = TRUE)
+})
+
+test_that("a run without problems gives no warning and no records", {
+  expect_no_warning(data <- run(mixed_variables[1, ], mixed_details))
+  expect_equal(nrow(mock_data_problems(data)), 0)
+})
+
+# ---- mock_data_problems() ----------------------------------------------------
+
+test_that("mock_data_problems() reads records from data and from an error", {
+  columns <- c("level", "where", "problem", "cause", "action")
+  data <- suppressWarnings(run(uneven_variables, uneven_details))
+  err <- tryCatch(run(mixed_variables, mixed_details), error = identity)
+
+  expect_named(mock_data_problems(data), columns)
+  expect_equal(mock_data_problems(data)$where, c("sex", "smoke"))
+  expect_equal(mock_data_problems(data)$level, c("warning", "warning"))
+  expect_named(mock_data_problems(err), columns)
+  expect_equal(mock_data_problems(err)$level, "error")
+  expect_error(mock_data_problems(1), "data frame or an error")
+})
+
+test_that("a variable left out because it is derived is recorded as information", {
+  variables <- log_variables(c("age", "bmi"))
+  details <- log_details(c("age", "bmi"), c("[18,85]", "DerivedVar::[age]"), c("copy", "Func::f"))
+  expect_message(data <- run(variables, details), "Excluding derived recodeflow variable\\(s\\): bmi")
+  problems <- mock_data_problems(data)
+
+  expect_equal(problems$level, "info")
+  expect_equal(problems$where, "bmi")
+})
+
+# ---- Skipping ----------------------------------------------------------------
+
+test_that("the default is to stop", {
+  expect_error(run(mixed_variables, mixed_details), "years_a")
+})
+
+test_that("on_problem = \"skip\" returns the other variables and names those skipped", {
+  result <- catch_warnings(run(mixed_variables, mixed_details, on_problem = "skip"))
+
+  expect_named(result$value, "age")
+  expect_length(result$warnings, 1)
+  expect_match(result$warnings, "1 of 2 variables was skipped", fixed = TRUE)
+  expect_match(result$warnings, "Variable 'years_a' has no parseable", fixed = TRUE)
+  expect_equal(mock_data_problems(result$value)$level, "error")
+})
+
+test_that("a variable that needs a skipped variable is skipped too, at any depth", {
+  variables <- log_variables(c("age", "years_a", "double_a", "quad_a"))
+  details <- log_details(
+    c("age", "years_a", "double_a", "quad_a"),
+    c("[18,85]", "copy", "DerivedVar::[years_a]", "DerivedVar::[double_a]"),
+    mockFormula = c(NA, NA, "years_a * 2", "double_a * 2")
+  )
+  result <- catch_warnings(run(variables, details, on_problem = "skip"))
+  problems <- mock_data_problems(result$value)
+
+  expect_named(result$value, "age")
+  expect_equal(problems$where, c("years_a", "double_a", "quad_a"))
+  expect_equal(problems$problem[2], "needs 'years_a', which was skipped.")
+  expect_equal(problems$problem[3], "needs 'double_a', which was skipped.")
+})
+
+test_that("skipping still stops when no variable is left", {
+  expect_error(
+    run(mixed_variables[2, ], mixed_details, on_problem = "skip"),
+    "Variable 'years_a' has no parseable"
+  )
+})
+
+test_that("skipping gives the same values as removing the variable", {
+  skipped <- suppressWarnings(run(mixed_variables, mixed_details, on_problem = "skip"))
+  removed <- run(mixed_variables[1, ], mixed_details)
+
+  expect_equal(skipped$age, removed$age)
+})
+
+test_that("on_problem is checked", {
+  expect_error(run(mixed_variables, mixed_details, on_problem = "ignore"), "on_problem must be")
+})
+
+# ---- The legacy generator ----------------------------------------------------
+
+test_that("the legacy generator also lists every failure, or skips on request", {
+  variables <- log_variables(c("age", "a", "b"))
+  variables$rType <- c("double", "complex", "raw")
+  legacy <- function(...) {
+    create_mock_data("cycle1", variables, NULL, n = 5, seed = 1, ...)
+  }
+  err <- suppressWarnings(tryCatch(legacy(), error = identity))
+
+  expect_s3_class(err, "mockdata_problems")
+  expect_equal(err$problems$where, c("a", "b"))
+  expect_named(suppressMessages(suppressWarnings(legacy(on_problem = "skip"))), "age")
+})
+
+# ---- The run file ------------------------------------------------------------
+
+read_log <- function(path) read.dcf(path, all = TRUE)
+
+test_that("no file is written unless asked for", {
+  folder <- tempfile("run-log-")
+  dir.create(folder)
+  old <- setwd(folder)
+  on.exit(setwd(old))
+  run(mixed_variables[1, ], mixed_details)
+
+  expect_length(list.files(folder), 0)
+})
+
+test_that("the run file records the run, the versions, the seed and the problems", {
+  path <- tempfile(fileext = ".txt")
+  suppressWarnings(run(mixed_variables, mixed_details, on_problem = "skip", log_file = path))
+  log <- read_log(path)
+
+  expect_equal(nrow(log), 2)
+  expect_equal(log$Status[1], "completed")
+  expect_equal(log$Database[1], "cycle1")
+  expect_equal(log$Seed[1], "1")
+  expect_equal(log$Rows[1], "20")
+  expect_equal(log$`Variables-returned`[1], "1")
+  expect_equal(log$`MockData-version`[1], as.character(utils::packageVersion("MockData")))
+  expect_equal(log$`R-version`[1], as.character(getRversion()))
+  expect_equal(log$Errors[1], "1")
+  expect_equal(log$Warnings[1], "0")
+  expect_equal(log$Level[2], "error")
+  expect_equal(log$Where[2], "years_a")
+  expect_match(log$Problem[2], "no parseable continuous range")
+  expect_match(log$Cause[2], "recStart is 'copy'", fixed = TRUE)
+})
+
+test_that("the run file is written when the run stops", {
+  path <- tempfile(fileext = ".txt")
+  expect_error(run(mixed_variables, mixed_details, log_file = path))
+  log <- read_log(path)
+
+  expect_equal(log$Status[1], "stopped")
+  expect_equal(log$Where[2], "years_a")
+})
+
+test_that("an error without records is still written to the run file", {
+  path <- tempfile(fileext = ".txt")
+  expect_error(run(transform(mixed_variables, role = "disabled"), mixed_details, log_file = path))
+  log <- read_log(path)
+
+  expect_equal(log$Status[1], "stopped")
+  expect_match(log$Problem[2], "No variables matched")
+})
+
+test_that("worksheet checksums match the files and change with the content", {
+  worksheet <- tempfile(fileext = ".csv")
+  utils::write.csv(mixed_variables[1, ], worksheet, row.names = FALSE)
+  first <- tempfile(); second <- tempfile()
+  run(worksheet, mixed_details, log_file = first)
+  run(worksheet, transform(mixed_details, recStart = "[20,30]"), log_file = second)
+  first <- read_log(first); second <- read_log(second)
+
+  expect_equal(first$`Variables-md5`[1], unname(tools::md5sum(worksheet)))
+  expect_equal(first$`Variables-source`[1], basename(worksheet))
+  expect_equal(first$`Details-source`[1], "data frame")
+  expect_equal(first$`Variables-md5`[1], second$`Variables-md5`[1])
+  expect_false(first$`Details-md5`[1] == second$`Details-md5`[1])
+})
+
+test_that("the run file does not show folder names", {
+  worksheet <- tempfile(fileext = ".csv")
+  utils::write.csv(mixed_variables[1, ], worksheet, row.names = FALSE)
+  path <- tempfile()
+  run(worksheet, mixed_details, log_file = path)
+
+  expect_false(any(grepl(dirname(worksheet), readLines(path), fixed = TRUE)))
+})
+
+test_that("a run file replaces an earlier run file but no other file", {
+  path <- tempfile()
+  run(mixed_variables[1, ], mixed_details, log_file = path)
+  run(mixed_variables[1, ], mixed_details, log_file = path)
+  expect_equal(nrow(read_log(path)), 1)
+
+  other <- tempfile()
+  writeLines("variable,recStart", other)
+  expect_error(run(mixed_variables[1, ], mixed_details, log_file = other), "not a MockData run file")
+  expect_equal(readLines(other), "variable,recStart")
+})
+
+test_that("a log_file that cannot be written stops before any work", {
+  expect_error(
+    run(mixed_variables[1, ], mixed_details, log_file = file.path(tempfile(), "log.txt")),
+    "folder does not exist"
+  )
+  expect_error(run(mixed_variables[1, ], mixed_details, log_file = 1), "log_file must be")
+})
+
+test_that("a blank or missing worksheet path does not hide the real error", {
+  for (worksheet in list("", NA_character_)) {
+    path <- tempfile()
+    result <- catch_warnings(tryCatch(run(worksheet, mixed_details, log_file = path), error = identity))
+
+    expect_s3_class(result$value, "error")
+    expect_length(result$warnings, 0)
+    expect_equal(read_log(path)$Status[1], "stopped")
+  }
+})

@@ -132,11 +132,13 @@
   if (length(remaining) > 0) {
     # Pathological truncation windows can make rejection sampling impractical;
     # keep generation bounded and tell the caller the tail came from uniform.
-    warning(
-      "Variable '", variable_name,
-      "': could not fill all truncated-normal values by rejection sampling; ",
-      "using uniform draws for the remaining values.",
-      call. = FALSE
+    .warn_problem(
+      variable_name,
+      paste0(
+        "could not fill all truncated-normal values by rejection sampling; ",
+        "using uniform draws for the remaining values."
+      ),
+      cause = "Few values of this mean and sd fall inside the range."
     )
     values[remaining] <- stats::runif(length(remaining), range[[1]], range[[2]])
   }

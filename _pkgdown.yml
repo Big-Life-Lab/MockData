@@ -55,6 +55,7 @@ reference:
   - create_survival_dates
   - create_wide_survival_data
   - create_mock_data
+  - mock_data_problems
 
 - title: Configuration
   desc: >

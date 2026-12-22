@@ -38,11 +38,13 @@
 .variable_start_cell <- function(variable, variables, variable_details, database) {
   cells <- character(0)
   if (!is.null(variable_details) && "variableStart" %in% names(variable_details)) {
-    rows <- variable_details$variable == variable
+    # Select the variable first: matching databases on every row, for every
+    # variable, took most of a minute on the cchsflow worksheets.
+    rows <- which(variable_details$variable == variable)
     if ("databaseStart" %in% names(variable_details)) {
-      rows <- rows & .database_start_matches(variable_details$databaseStart, database, allow_empty = TRUE)
+      rows <- rows[.database_start_matches(variable_details$databaseStart[rows], database, allow_empty = TRUE)]
     }
-    cells <- as.character(variable_details$variableStart[which(rows)])
+    cells <- as.character(variable_details$variableStart[rows])
   }
   if ("variableStart" %in% names(variables)) {
     cells <- c(cells, as.character(variables$variableStart[which(variables$variable == variable)]))
@@ -88,9 +90,13 @@
     dropped <- vapply(shared, function(name) {
       paste(harmonized[repeated & source == name], collapse = ", ")
     }, character(1))
-    message(
-      "Some variables share a source variable, so one column is returned for each source: ",
-      paste0(shared, " (from ", kept, "; also the source of ", dropped, ")", collapse = "; ")
+    .inform_problem(
+      harmonized[repeated],
+      "shares its source variable with another variable, so it has no column of its own.",
+      paste0(
+        "Some variables share a source variable, so one column is returned for each source: ",
+        paste0(shared, " (from ", kept, "; also the source of ", dropped, ")", collapse = "; ")
+      )
     )
   }
 

@@ -12,7 +12,9 @@ create_mock_data(
   seed = NULL,
   validate = TRUE,
   verbose = FALSE,
-  column_names = c("harmonized", "source")
+  column_names = c("harmonized", "source"),
+  on_problem = c("stop", "skip"),
+  log_file = NULL
 )
 }
 \arguments{
@@ -56,12 +58,21 @@ affected variable is skipped.}
 \item{column_names}{Character. \code{"harmonized"} (default) names each column
 after its \code{variable}. \code{"source"} uses the name in \code{variableStart}, which is
 the name \code{recodeflow::rec_with_table()} looks for. See Details.}
+
+\item{on_problem}{Character. What to do when a variable cannot be generated.
+\code{"stop"} (default) tries every variable, then stops with one error that
+lists them all. \code{"skip"} returns the other variables, with one warning that
+names each skipped variable.}
+
+\item{log_file}{Character or \code{NULL} (default). Path of a run file to write.
+See Details.}
 }
 \value{
 Data frame with n rows and one column per enabled variable (fewer
 when \code{column_names = "source"} and variables share a source). When the
 v0.4 \code{mock_spec} path is used, the result also carries a
-\code{mockdata_diagnostics} attribute from \code{\link[=postprocess_mock_data]{postprocess_mock_data()}}. Legacy
+\code{mockdata_diagnostics} attribute from \code{\link[=postprocess_mock_data]{postprocess_mock_data()}}. Problems
+are listed by \code{\link[=mock_data_problems]{mock_data_problems()}}. Legacy
 fallback paths return plain data frames without that attribute.
 }
 \description{
@@ -87,9 +98,19 @@ set \code{anchor}) are generated only by the v0.4 pipeline: if the legacy path
 is selected for metadata that sets \code{anchor}, \code{create_mock_data()} stops and
 names the survival variables.
 
-If any variable cannot be generated, one error lists them all, with the
-reason for each. The list is also available as a data frame; see the Details
-of \code{\link[=mock_spec_from_recodeflow]{mock_spec_from_recodeflow()}}.
+\strong{Problems}: Warnings are given once, at the end, and variables with the same
+problem share a line. \code{\link[=mock_data_problems]{mock_data_problems()}} lists every problem as a data
+frame, from the returned data or from the error. With \code{on_problem = "skip"}, a
+variable that needs a skipped variable, such as a formula that uses it, is
+skipped too. If no variable is left, the function stops.
+
+\strong{Run file}: With \code{log_file}, the function writes a text file that records the
+settings, the seed, the MockData and R versions, a checksum of each worksheet,
+and each problem. It is written even if the run stops. It gives the names of
+worksheet files without their folders. An earlier run file at the same path is
+replaced, but any other file is an error. Read it with
+\code{read.dcf(log_file, all = TRUE)}: the first row describes the run, and each
+later row is one problem.
 
 In the v0.4 path, baseline generation and post-processing draw from distinct,
 independent sub-streams derived from a single \code{seed}; output is reproducible
@@ -169,14 +190,16 @@ mock_data <- create_mock_data(
 }
 \seealso{
 \code{\link[=mock_spec_from_recodeflow]{mock_spec_from_recodeflow()}}, \code{\link[=generate_mock_data_native]{generate_mock_data_native()}},
-\code{\link[=postprocess_mock_data]{postprocess_mock_data()}}, \code{\link[=generate_mock_data_simstudy]{generate_mock_data_simstudy()}}, \code{\link[=mock_spec]{mock_spec()}}
+\code{\link[=postprocess_mock_data]{postprocess_mock_data()}}, \code{\link[=generate_mock_data_simstudy]{generate_mock_data_simstudy()}}, \code{\link[=mock_spec]{mock_spec()}},
+\code{\link[=mock_data_problems]{mock_data_problems()}}
 
 Other generators: 
 \code{\link{create_cat_var}()},
 \code{\link{create_con_var}()},
 \code{\link{create_date_var}()},
 \code{\link{create_survival_dates}()},
-\code{\link{create_wide_survival_data}()}
+\code{\link{create_wide_survival_data}()},
+\code{\link{mock_data_problems}()}
 
 Other mock generation APIs: 
 \code{\link{generate_mock_data_native}()},

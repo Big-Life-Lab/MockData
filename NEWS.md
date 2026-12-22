@@ -10,6 +10,14 @@
   before stopping. One error lists all the variables that cannot be generated,
   with the reason for each. They used to stop at the first. The error has class
   `mockdata_problems` and carries the list as a data frame. (#72)
+- `create_mock_data()` gains `on_problem`. Use `on_problem = "skip"` to leave out
+  variables that cannot be generated, with one warning that names each of them.
+  The default, `"stop"`, stops with the full list.
+- `create_mock_data()` gives its warnings once, at the end of the run, with
+  variables that share a problem on one line.
+- New `mock_data_problems()` lists the problems from a run as a data frame.
+- `create_mock_data()` gains `log_file`, the path of an optional run file. It
+  records the settings, seed, package versions, worksheet checksums and problems.
 
 ## Bug fixes
 

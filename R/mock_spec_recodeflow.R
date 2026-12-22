@@ -364,10 +364,13 @@
 
   # Warn if there are conflicting (distinct) mockFormula values
   if (length(unique(values)) > 1) {
-    warning(
-      "Variable has conflicting mockFormula values across detail rows; using the first: '",
-      trimws(values[1]), "'.",
-      call. = FALSE
+    .warn_problem(
+      as.character(details$variable[1]),
+      paste0(
+        "has conflicting mockFormula values across detail rows; using the first: '",
+        trimws(values[1]), "'."
+      ),
+      action = "Write the formula on one row, or make the rows agree."
     )
   }
 
@@ -384,12 +387,10 @@
   params <- tryCatch(
     extract_distribution_params(details),
     error = function(e) {
-      warning(
-        "Could not infer distribution for variable '",
+      .warn_problem(
         .row_character(var_row, "variable", "<unknown>"),
-        "' from details; using uniform. Reason: ",
-        conditionMessage(e),
-        call. = FALSE
+        "has a distribution that could not be read from its details, so uniform was used.",
+        cause = conditionMessage(e)
       )
       list(distribution = "uniform")
     }
@@ -655,7 +656,9 @@ mock_spec_from_recodeflow <- function(variables,
 
 #' @noRd
 # Body of mock_spec_from_recodeflow(). `advice` is added after the list of
-# problems, so that create_mock_data() can mention its own arguments.
+# problems, so that create_mock_data() can mention its own arguments. With
+# skip = TRUE, variables that cannot be generated are left out, and their
+# problems are returned in the "skipped" attribute. The caller must report them.
 .recodeflow_spec <- function(variables,
                              variable_details,
                              databaseStart,
@@ -663,7 +666,8 @@ mock_spec_from_recodeflow <- function(variables,
                              exclude_derived = TRUE,
                              spec_version = .mock_spec_version,
                              model_hint = "auto",
-                             advice = NULL) {
+                             advice = NULL,
+                             skip = FALSE) {
   variables <- .read_recodeflow_table(variables, "variables")
   variables <- .migrate_garbage_aliases(variables)
   .recodeflow_required_columns(variables, "variable", "variables")
@@ -708,9 +712,10 @@ mock_spec_from_recodeflow <- function(variables,
 
     removed <- intersect(variables$variable, derived)
     if (length(removed) > 0) {
-      message(
-        "Excluding derived recodeflow variable(s): ",
-        paste(removed, collapse = ", ")
+      .inform_problem(
+        removed,
+        "is derived, so it was left out for recodeflow to calculate.",
+        paste0("Excluding derived recodeflow variable(s): ", paste(removed, collapse = ", "))
       )
     }
     variables <- variables[!variables$variable %in% derived, , drop = FALSE]
@@ -721,7 +726,7 @@ mock_spec_from_recodeflow <- function(variables,
   }
 
   # Try every variable before stopping, so one error can list all of them (#72).
-  problems <- list()
+  problems <- vector("list", nrow(variables))
   spec_variables <- lapply(seq_len(nrow(variables)), function(i) {
     var_row <- variables[i, , drop = FALSE]
     name <- .row_character(var_row, "variable", paste("row", i))
@@ -741,9 +746,17 @@ mock_spec_from_recodeflow <- function(variables,
       }
     )
   })
+  spec_variables <- spec_variables[lengths(problems) == 0]
   problems <- do.call(rbind, problems)
   if (!is.null(problems)) {
-    .stop_for_problems(problems, total = nrow(variables), advice = advice)
+    if (skip) {
+      result <- .skip_dependents(spec_variables, problems)
+      spec_variables <- result$variables
+      problems <- result$problems
+    }
+    if (!skip || length(spec_variables) == 0) {
+      .stop_for_problems(problems, total = nrow(variables), advice = advice)
+    }
   }
 
   provenance <- list(adapter = "recodeflow", source = "variables+variable_details")
@@ -754,10 +767,37 @@ mock_spec_from_recodeflow <- function(variables,
     provenance$role <- paste(role, collapse = ",")
   }
 
-  mock_spec(
+  spec <- mock_spec(
     spec_variables,
     spec_version = spec_version,
     provenance = provenance,
     model_hint = model_hint
   )
+  if (!is.null(problems)) {
+    attr(spec, "skipped") <- list(problems = problems, total = nrow(variables))
+  }
+  spec
+}
+
+#' @noRd
+# Formula and survival variables use other variables. Leave out those that need
+# a skipped variable, then those that need them, until none are left.
+.skip_dependents <- function(spec_variables, problems) {
+  repeat {
+    kept <- vapply(spec_variables, `[[`, character(1), "name")
+    skipped <- setdiff(problems$where, kept)
+    needs <- lapply(spec_variables, function(variable) intersect(variable$depends_on, skipped))
+    affected <- lengths(needs) > 0
+    if (!any(affected)) {
+      return(list(variables = spec_variables, problems = problems))
+    }
+    reasons <- vapply(needs[affected], function(names) {
+      paste0(
+        "needs ", paste0("'", names, "'", collapse = ", "),
+        if (length(names) == 1) ", which was skipped." else ", which were skipped."
+      )
+    }, character(1))
+    problems <- rbind(problems, .problem(kept[affected], reasons))
+    spec_variables <- spec_variables[!affected]
+  }
 }
