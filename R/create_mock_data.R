@@ -102,6 +102,9 @@
                                   seed,
                                   verbose = FALSE,
                                   skip = FALSE) {
+  # Returns a list: `data`, or NULL if the legacy generator is needed, and
+  # `skipped`, the records of the variables left out. The caller must then leave
+  # them out of the legacy run too, and report them.
   if (!is.null(databaseStart) &&
       !"databaseStart" %in% names(variables) &&
       "databaseStart" %in% names(variable_details)) {
@@ -112,7 +115,7 @@
         "create_* dispatch."
       )
     }
-    return(NULL)
+    return(list(data = NULL, skipped = NULL))
   }
 
   # Survival dates are generated only by the v0.4 pipeline (ADR
@@ -153,6 +156,7 @@
     }
   )
 
+  skipped <- attr(spec, "skipped", exact = TRUE)
   unsupported <- .create_mock_data_v04_unsupported_variables(spec)
   if (length(unsupported) > 0) {
     if (isTRUE(verbose)) {
@@ -162,11 +166,9 @@
         paste(unsupported, collapse = ", ")
       )
     }
-    return(NULL)
+    return(list(data = NULL, skipped = skipped))
   }
 
-  # Reported here because the legacy generator, if used, reports its own.
-  skipped <- attr(spec, "skipped", exact = TRUE)
   if (!is.null(skipped)) {
     .warn_skipped(skipped$problems, skipped$total)
   }
@@ -184,7 +186,7 @@
   # four stages pass the same seed and select their own stage internally.
   # Survival precedes formulas so a mockFormula can use survival dates
   # (ADR v05-survival-dates D6).
-  postprocess_mock_data(staged, spec, seed = seed)
+  list(data = postprocess_mock_data(staged, spec, seed = seed), skipped = skipped)
 }
 
 #' Create mock data from configuration files
@@ -231,7 +233,8 @@
 #' @param on_problem Character. What to do when a variable cannot be generated.
 #'   `"stop"` (default) tries every variable, then stops with one error that
 #'   lists them all. `"skip"` returns the other variables, with one warning that
-#'   names each skipped variable.
+#'   names each skipped variable. With `validate = FALSE`, variables are always
+#'   skipped.
 #' @param log_file Character or `NULL` (default). Path of a run file to write.
 #'   See Details.
 #'
@@ -261,15 +264,19 @@
 #'
 #' **Problems**: Warnings are given once, at the end, and variables with the same
 #' problem share a line. [mock_data_problems()] lists every problem as a data
-#' frame, from the returned data or from the error. With `on_problem = "skip"`, a
+#' frame, from the returned data or from the error, including any that came
+#' before the error. With `on_problem = "skip"`, a
 #' variable that needs a skipped variable, such as a formula that uses it, is
-#' skipped too. If no variable is left, the function stops.
+#' skipped too. If no variable is left, the function stops. With
+#' `validate = FALSE` it returns a data frame without columns instead.
 #'
 #' **Run file**: With `log_file`, the function writes a text file that records the
 #' settings, the seed, the MockData and R versions, a checksum of each worksheet,
-#' and each problem. It is written even if the run stops. It gives the names of
-#' worksheet files without their folders. An earlier run file at the same path is
-#' replaced, but any other file is an error. Read it with
+#' and each problem. It is written even if the run stops. An earlier run file at
+#' the same path is replaced, but any other file is an error. The file holds no
+#' generated data. It may quote worksheet cells, such as a formula, and it gives
+#' the names of worksheet files without their folders, so review it before you
+#' share it. Read it with
 #' `read.dcf(log_file, all = TRUE)`: the first row describes the run, and each
 #' later row is one problem.
 #'
@@ -302,9 +309,10 @@
 #' factor by the position of its levels.
 #'
 #' When several variables share a source, one column is returned and a message
-#' lists the others. Its values come from the variable that the others can read
-#' best, whatever the order of the worksheet. A warning names any variable that
-#' cannot read some of the values.
+#' lists the others. Its values come from the variable that covers the most of the
+#' codes that they all list, whatever the order of the worksheet. A warning names
+#' any variable that cannot read some of the values. Variables that have no
+#' values in common are an error.
 #'
 #' **Fallback mode**: If variable_details = NULL, uses simple default generators
 #' for enabled variables (two-category categorical values, continuous values from
@@ -393,16 +401,16 @@ create_mock_data <- function(databaseStart,
   if (!is.null(log_file)) {
     run <- list(
       Started = .utc_time(),
-      Database = paste(databaseStart, collapse = ", "),
-      Rows = paste(n, collapse = ", "),
-      Seed = if (is.null(seed)) "none" else paste(seed, collapse = ", "),
+      Database = .log_database(databaseStart),
+      Rows = .log_number(n),
+      Seed = if (is.null(seed)) "none" else .log_number(seed),
       Validate = isTRUE(validate),
       `Column-names` = column_names,
       `On-problem` = on_problem
     )
     worksheets <- list(variables = variables, variable_details = variable_details)
     finish <- function(status, problems, data) {
-      .write_run_file(log_file, run, worksheets, status, problems, data)
+      .try_run_file(log_file, run, worksheets, status, problems, data)
     }
   }
 
@@ -453,6 +461,7 @@ create_mock_data <- function(databaseStart,
 
   # ========== v0.4 PIPELINE PATH ==========
 
+  earlier <- NULL
   if (!isTRUE(validate)) {
     if (verbose) {
       message("validate = FALSE requested; using legacy create_* dispatch.")
@@ -472,9 +481,11 @@ create_mock_data <- function(databaseStart,
       skip = on_problem == "skip"
     )
 
-    if (!is.null(v04_result)) {
-      return(name_columns(v04_result))
+    if (!is.null(v04_result$data)) {
+      return(name_columns(v04_result$data))
     }
+    earlier <- v04_result$skipped
+    variables <- variables[!variables$variable %in% earlier$problems$where, , drop = FALSE]
 
     .inform_problem(
       NA_character_,
@@ -589,16 +600,12 @@ create_mock_data <- function(databaseStart,
   df_mock <- data.frame(row.names = seq_len(n))
   skipped_vars <- character(0)
 
-  # With validate = TRUE, failures are listed together after every variable has
-  # been tried. With validate = FALSE, each is a warning.
-  failures <- NULL
+  # Failures are listed together after every variable has been tried. With
+  # validate = FALSE they give a warning and never stop the run.
+  failures <- earlier$problems
   fail <- function(variable, text) {
     skipped_vars <<- c(skipped_vars, variable)
-    if (validate) {
-      failures <<- rbind(failures, .as_problem(simpleError(text), variable))
-    } else {
-      warning(text, call. = FALSE)
-    }
+    failures <<- rbind(failures, .record_problems(.as_problem(simpleError(text), variable)))
   }
 
   # rType → generator dispatch map. Keys double as the supported-rTypes list.
@@ -678,10 +685,11 @@ create_mock_data <- function(databaseStart,
   })
 
   if (!is.null(failures)) {
-    if (on_problem == "stop" || ncol(df_mock) == 0L) {
-      .stop_for_problems(failures, total = nrow(enabled_vars))
+    total <- earlier$total %||% nrow(enabled_vars)
+    if (isTRUE(validate) && (on_problem == "stop" || ncol(df_mock) == 0L)) {
+      .stop_for_problems(failures, total = total)
     }
-    .warn_skipped(failures, total = nrow(enabled_vars))
+    .warn_skipped(failures, total = total)
   }
 
   # An empty result is legitimate when every enabled variable was explicitly

@@ -25,7 +25,8 @@ none. The columns are:
 \description{
 \code{mock_data_problems()} returns one row for each problem that
 \code{\link[=create_mock_data]{create_mock_data()}} met, from the data it returned or from the error it
-stopped with.
+stopped with. An error carries every problem of the run and not only the one
+that stopped it.
 }
 \details{
 The records are stored as an attribute of the data frame. Subsetting and some

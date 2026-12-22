@@ -16,6 +16,8 @@ log_details <- function(names, rec_start, rec_end = "copy", ...) {
   )
 }
 
+read_log <- function(path) read.dcf(path, all = TRUE)
+
 # "age" is fine; "years_a" has no range.
 mixed_variables <- log_variables(c("age", "years_a"))
 mixed_details <- log_details(c("age", "years_a"), c("[18,85]", "copy"))
@@ -65,6 +67,40 @@ test_that("warnings are still given when the run then stops", {
   expect_s3_class(err, "mockdata_problems")
   expect_length(texts, 1)
   expect_match(texts, "sum to 0.8", fixed = TRUE)
+  expect_equal(mock_data_problems(err)$where, c("sex", "smoke", "years_a"))
+  expect_equal(mock_data_problems(err)$level, c("warning", "warning", "error"))
+})
+
+test_that("a warning turned into an error does not replace the real error", {
+  variables <- rbind(uneven_variables, mixed_variables)
+  details <- rbind(uneven_details, transform(mixed_details, proportion = NA))
+  old <- options(warn = 2)
+  on.exit(options(old))
+  expect_message(
+    err <- tryCatch(run(variables, details), error = identity), "sum to 0.8", fixed = TRUE
+  )
+
+  expect_match(conditionMessage(err), "Variable 'years_a' has no parseable")
+  expect_equal(mock_data_problems(err)$where, c("sex", "smoke", "years_a"))
+})
+
+test_that("an error without records of its own still carries the earlier ones", {
+  # "z" needs "u", which is in no worksheet, so the run stops after the skip.
+  variables <- log_variables(c("bad", "good", "z"))
+  details <- log_details(
+    c("bad", "good", "z"), c("copy", "[1,8]", "DerivedVar::[u]"),
+    mockFormula = c(NA, NA, "u + 2")
+  )
+  path <- tempfile()
+  err <- tryCatch(
+    suppressWarnings(run(variables, details, on_problem = "skip", log_file = path)),
+    error = identity
+  )
+
+  expect_s3_class(err, "error")
+  expect_equal(mock_data_problems(err)$where[1], "bad")
+  expect_equal(read_log(path)$Where[2], "bad")
+  expect_gt(nrow(mock_data_problems(err)), 1)
 })
 
 test_that("a run without problems gives no warning and no records", {
@@ -158,13 +194,47 @@ test_that("the legacy generator also lists every failure, or skips on request", 
   err <- suppressWarnings(tryCatch(legacy(), error = identity))
 
   expect_s3_class(err, "mockdata_problems")
-  expect_equal(err$problems$where, c("a", "b"))
+  expect_equal(err$problems$where[err$problems$level == "error"], c("a", "b"))
   expect_named(suppressMessages(suppressWarnings(legacy(on_problem = "skip"))), "age")
 })
 
-# ---- The run file ------------------------------------------------------------
+test_that("a skipped variable stays out when the legacy generator takes over", {
+  # The gamma distribution needs the legacy generator, which would draw random
+  # numbers for "years_a".
+  variables <- transform(mixed_variables, distribution = c("gamma", NA))
+  result <- suppressMessages(catch_warnings(run(variables, mixed_details, on_problem = "skip")))
+  problems <- mock_data_problems(result$value)
 
-read_log <- function(path) read.dcf(path, all = TRUE)
+  expect_named(result$value, "age")
+  expect_equal(problems$where[problems$level == "error"], "years_a")
+  expect_length(grep("1 of 2 variables was skipped", result$warnings), 1)
+})
+
+test_that("a formula that needs a skipped variable does not stop the legacy generator", {
+  variables <- log_variables(c("age", "years_a", "double_a"), distribution = c("gamma", NA, NA))
+  details <- log_details(
+    c("age", "years_a", "double_a"), c("[18,85]", "copy", "DerivedVar::[years_a]"),
+    mockFormula = c(NA, NA, "years_a * 2")
+  )
+  data <- suppressMessages(suppressWarnings(run(variables, details, on_problem = "skip")))
+
+  expect_named(data, "age")
+})
+
+test_that("with validate = FALSE, each skipped variable is recorded by name", {
+  variables <- log_variables(c("a", "b"))
+  variables$rType <- c("complex", "raw")
+  result <- suppressMessages(catch_warnings(create_mock_data(
+    "cycle1", variables, NULL, n = 5, seed = 1, validate = FALSE, on_problem = "skip"
+  )))
+
+  expect_equal(dim(result$value), c(5, 0))
+  expect_match(result$warnings, "2 of 2 variables were skipped", fixed = TRUE, all = FALSE)
+  problems <- mock_data_problems(result$value)
+  expect_equal(problems$where[problems$level == "error"], c("a", "b"))
+})
+
+# ---- The run file ------------------------------------------------------------
 
 test_that("no file is written unless asked for", {
   folder <- tempfile("run-log-")
@@ -249,6 +319,65 @@ test_that("a run file replaces an earlier run file but no other file", {
   writeLines("variable,recStart", other)
   expect_error(run(mixed_variables[1, ], mixed_details, log_file = other), "not a MockData run file")
   expect_equal(readLines(other), "variable,recStart")
+
+  for (text in list("MockData-runbook for my study", c("MockData-run: 1", "", "My own notes"))) {
+    writeLines(text, other)
+    expect_error(run(mixed_variables[1, ], mixed_details, log_file = other), "not a MockData run file")
+    expect_equal(readLines(other), text)
+  }
+})
+
+test_that("a run file that cannot be written leaves the earlier one and the data", {
+  folder <- tempfile("run-log-")
+  dir.create(folder)
+  path <- file.path(folder, "log.txt")
+  run(mixed_variables[1, ], mixed_details, log_file = path)
+  before <- readLines(path)
+  Sys.chmod(folder, "555")
+  on.exit(Sys.chmod(folder, "755"))
+  skip_if(file.access(folder, 2) == 0, "this user can write to any folder")
+
+  result <- catch_warnings(run(mixed_variables[1, ], mixed_details, log_file = path))
+  expect_named(result$value, "age")
+  expect_match(result$warnings, "run file could not be written", all = FALSE)
+  expect_equal(readLines(path), before)
+  expect_equal(list.files(folder, all.files = TRUE, no.. = TRUE), "log.txt")
+})
+
+test_that("settings that are not valid are not copied to the run file", {
+  path <- tempfile()
+  expect_error(create_mock_data(
+    "cycle1", mixed_variables[1, ], mixed_details,
+    n = c("SYNTHETIC_1", "SYNTHETIC_2"), seed = list("SYNTHETIC_3"), log_file = path
+  ))
+  log <- read_log(path)
+
+  expect_equal(log$Rows[1], "not valid")
+  expect_equal(log$Seed[1], "not valid")
+  expect_false(any(grepl("SYNTHETIC", readLines(path))))
+})
+
+test_that("large numbers are written in full", {
+  expect_equal(.log_number(100000), "100000")
+})
+
+test_that("the run file says what it may quote", {
+  path <- tempfile()
+  run(mixed_variables[1, ], mixed_details, log_file = path)
+  expect_match(read_log(path)$Note[1], "worksheet cells and file names.*before sharing")
+})
+
+test_that("a worksheet that cannot be given a checksum does not affect the run", {
+  variables <- mixed_variables[1, ]
+  variables$extra <- list(c("q", "p"))
+  path <- tempfile()
+  expect_no_warning(data <- run(variables, mixed_details, log_file = path))
+  expect_named(data, "age")
+  expect_equal(read_log(path)$Status[1], "completed")
+
+  err <- tryCatch(run(variables, mixed_details[2, ], log_file = path), error = identity)
+  expect_match(conditionMessage(err), "'age'")
+  expect_equal(read_log(path)$Status[1], "stopped")
 })
 
 test_that("a log_file that cannot be written stops before any work", {

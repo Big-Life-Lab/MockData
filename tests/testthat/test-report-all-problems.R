@@ -176,3 +176,21 @@ test_that("a garbage range must be dates for a date variable and numbers for oth
   expect_equal(problems$where, c("visit", "age"))
   expect_match(problems$problem, "garbage range")
 })
+
+test_that("garbage proportions and bounds that cannot work are listed", {
+  names <- c("both", "reversed", "endless", "negative", "fine")
+  variables <- garbage_variables(
+    names, c(0.7, 0.7, 0.1, -0.5, 0.7), c("[200,300]", "[3.5,1.5]", "[60,Inf]", "", "[200,300]")
+  )
+  variables$garbage_low_prop <- c(0.6, NA, NA, NA, 0.3)
+  variables$garbage_low_range <- c("[0,5]", "", "", "", "[0,5]")
+  problems <- catch_problems(
+    create_mock_data("cycle1", variables, problem_details(names, "[10,99]"), n = 20, seed = 1)
+  )$problems
+
+  expect_equal(problems$where, c("both", "reversed", "endless", "negative"))
+  expect_match(problems$problem[1], "garbage proportions add up to more than 1")
+  expect_match(problems$problem[2], "garbage range '\\[3.5,1.5\\]'.*lower limit")
+  expect_match(problems$problem[3], "garbage range")
+  expect_match(problems$problem[4], "needs a proportion from 0 to 1")
+})

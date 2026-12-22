@@ -14,6 +14,20 @@
 }
 
 #' @noRd
+# Is this a run file? The first line must be the format number, and the first
+# record must have the other fields that every run file has.
+.is_run_file <- function(path) {
+  lines <- suppressWarnings(readLines(path, n = 50, warn = FALSE))
+  if (!isTRUE(grepl(paste0("^", .run_file_first_field, ": [0-9]+$"), lines[1], useBytes = TRUE))) {
+    return(FALSE)
+  }
+  first_record <- lines[cumsum(!nzchar(lines)) == 0]
+  all(vapply(c("Status: ", "MockData-version: "), function(field) {
+    any(startsWith(first_record, field))
+  }, logical(1)))
+}
+
+#' @noRd
 # Check the path before any work, so that a long run cannot fail at the end. An
 # earlier run file may be replaced, but no other file.
 .check_log_file <- function(log_file) {
@@ -29,8 +43,7 @@
   if (dir.exists(log_file)) {
     stop("log_file is a folder, not a file: ", log_file, call. = FALSE)
   }
-  if (file.exists(log_file) && file.size(log_file) > 0 &&
-      !isTRUE(startsWith(readLines(log_file, n = 1, warn = FALSE), .run_file_first_field))) {
+  if (file.exists(log_file) && file.size(log_file) > 0 && !.is_run_file(log_file)) {
     stop(
       "log_file already exists and is not a MockData run file, so it was not ",
       "replaced: ", log_file,
@@ -50,13 +63,55 @@
   if (is.data.frame(x)) {
     path <- tempfile(fileext = ".csv")
     on.exit(unlink(path))
-    write.csv(x, path, row.names = FALSE)
-    return(list(source = "data frame", md5 = unname(tools::md5sum(path))))
+    # Some data frames, such as those with list columns, cannot be written.
+    md5 <- tryCatch(
+      {
+        write.csv(x, path, row.names = FALSE)
+        unname(tools::md5sum(path))
+      },
+      error = function(e) NA_character_
+    )
+    return(list(source = "data frame", md5 = md5))
   }
   if (!.is_file_path(x)) {
     return(list(source = "not readable", md5 = NA_character_))
   }
   list(source = basename(x), md5 = unname(suppressWarnings(tools::md5sum(x))))
+}
+
+#' @noRd
+# Settings are recorded before they are checked, so that a stopped run has them.
+# One that is not valid could hold anything, such as a column of data, so its
+# value is not recorded.
+.log_number <- function(x) {
+  if (!is.numeric(x) || length(x) != 1 || !is.finite(x)) {
+    return("not valid")
+  }
+  format(as.numeric(x), scientific = FALSE, trim = TRUE, digits = 15)
+}
+
+#' @noRd
+.log_database <- function(x) {
+  if (!is.character(x) || length(x) == 0 || anyNA(x)) {
+    return("not valid")
+  }
+  if (length(x) > 1) {
+    return(paste(length(x), "values"))
+  }
+  gsub("[[:space:]]+", " ", x)
+}
+
+#' @noRd
+# Write the run file. The text of any failure is returned for the caller to give
+# as a warning, so that logging cannot stop a run or hide why it stopped.
+.try_run_file <- function(...) {
+  tryCatch(
+    {
+      .write_run_file(...)
+      NULL
+    },
+    error = function(e) paste0("The run file could not be written: ", conditionMessage(e))
+  )
 }
 
 #' @noRd
@@ -80,7 +135,8 @@
       `Details-md5` = details$md5,
       Errors = count("error"),
       Warnings = count("warning"),
-      Information = count("info")
+      Information = count("info"),
+      Note = "May quote worksheet cells and file names. Review before sharing."
     )
   )
   names(header)[1] <- .run_file_first_field
@@ -92,10 +148,16 @@
     gsub("[[:space:]]*\n[[:space:]]*", " ", text)
   }
 
+  # Write a new file beside the old one and then swap them, so that a failure
+  # part of the way leaves the old one as it was.
+  partial <- tempfile(".mockdata-run-", tmpdir = dirname(log_file))
+  on.exit(unlink(partial))
+  connection <- suppressWarnings(tryCatch(
+    file(partial, "w", encoding = "UTF-8"),
+    error = function(e) stop("no file can be created in ", dirname(log_file), call. = FALSE)
+  ))
   tryCatch(
     {
-      connection <- file(log_file, "w", encoding = "UTF-8")
-      on.exit(close(connection))
       .write_record(header, connection)
       for (i in seq_len(NROW(problems))) {
         record <- lapply(problems[i, ], clean)
@@ -104,10 +166,12 @@
         .write_record(record, connection)
       }
     },
-    error = function(e) {
-      warning("The run file could not be written: ", conditionMessage(e), call. = FALSE)
-    }
+    finally = close(connection)
   )
+  .check_log_file(log_file) # another program may have written there meanwhile
+  if (!suppressWarnings(file.rename(partial, log_file))) {
+    stop("the new file could not replace ", log_file, call. = FALSE)
+  }
   invisible(NULL)
 }
 

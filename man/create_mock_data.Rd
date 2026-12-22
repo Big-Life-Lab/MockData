@@ -62,7 +62,8 @@ the name \code{recodeflow::rec_with_table()} looks for. See Details.}
 \item{on_problem}{Character. What to do when a variable cannot be generated.
 \code{"stop"} (default) tries every variable, then stops with one error that
 lists them all. \code{"skip"} returns the other variables, with one warning that
-names each skipped variable.}
+names each skipped variable. With \code{validate = FALSE}, variables are always
+skipped.}
 
 \item{log_file}{Character or \code{NULL} (default). Path of a run file to write.
 See Details.}
@@ -100,15 +101,19 @@ names the survival variables.
 
 \strong{Problems}: Warnings are given once, at the end, and variables with the same
 problem share a line. \code{\link[=mock_data_problems]{mock_data_problems()}} lists every problem as a data
-frame, from the returned data or from the error. With \code{on_problem = "skip"}, a
+frame, from the returned data or from the error, including any that came
+before the error. With \code{on_problem = "skip"}, a
 variable that needs a skipped variable, such as a formula that uses it, is
-skipped too. If no variable is left, the function stops.
+skipped too. If no variable is left, the function stops. With
+\code{validate = FALSE} it returns a data frame without columns instead.
 
 \strong{Run file}: With \code{log_file}, the function writes a text file that records the
 settings, the seed, the MockData and R versions, a checksum of each worksheet,
-and each problem. It is written even if the run stops. It gives the names of
-worksheet files without their folders. An earlier run file at the same path is
-replaced, but any other file is an error. Read it with
+and each problem. It is written even if the run stops. An earlier run file at
+the same path is replaced, but any other file is an error. The file holds no
+generated data. It may quote worksheet cells, such as a formula, and it gives
+the names of worksheet files without their folders, so review it before you
+share it. Read it with
 \code{read.dcf(log_file, all = TRUE)}: the first row describes the run, and each
 later row is one problem.
 
@@ -141,9 +146,10 @@ returned as numbers, as in survey files, because \code{rec_with_table()} reads a
 factor by the position of its levels.
 
 When several variables share a source, one column is returned and a message
-lists the others. Its values come from the variable that the others can read
-best, whatever the order of the worksheet. A warning names any variable that
-cannot read some of the values.
+lists the others. Its values come from the variable that covers the most of the
+codes that they all list, whatever the order of the worksheet. A warning names
+any variable that cannot read some of the values. Variables that have no
+values in common are an error.
 
 \strong{Fallback mode}: If variable_details = NULL, uses simple default generators
 for enabled variables (two-category categorical values, continuous values from

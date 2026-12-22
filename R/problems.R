@@ -134,6 +134,17 @@
 }
 
 #' @noRd
+# Add records to the log of the run without telling the user yet, so that they
+# are not lost if the run stops before it can report them.
+.record_problems <- function(problems) {
+  signalCondition(structure(
+    class = c("mockdata_records", "condition"),
+    list(message = "", call = NULL, problems = problems)
+  ))
+  invisible(problems)
+}
+
+#' @noRd
 # Stop once for all the problems found among `total` variables.
 .stop_for_problems <- function(problems, total, advice = NULL) {
   header <- if (nrow(problems) > 1) {
@@ -159,23 +170,41 @@
 
 #' @noRd
 # Run `expr` and collect the records of every problem on the way. Warnings are
-# held back and given once at the end, grouped. `finish` is called with
-# "completed" or "stopped", the records, and the data (NULL if stopped).
+# held back and given once at the end, grouped. An error keeps its message and
+# carries every record of the run. `finish` is called with "completed" or
+# "stopped", the records, and the data (NULL if stopped). It returns NULL, or
+# the text of a warning to give.
 .with_problem_log <- function(expr, finish = function(status, problems, data) NULL) {
   problems <- NULL
-  add <- function(records) problems <<- rbind(problems, records)
+  # A record can arrive twice: when it is found and when it is reported.
+  add <- function(records) problems <<- unique(rbind(problems, records))
   close <- function(status, data = NULL) {
-    finish(status, problems, data)
+    note <- finish(status, problems, data)
+    if (!is.null(note)) warning(note, call. = FALSE)
     held <- problems[problems$level == "warning", , drop = FALSE]
     if (NROW(held) > 0) {
       header <- if (length(.format_problems(held)) > 1) "Problems found while generating mock data"
       warning(.problems_condition(held, "warning", .report_problems(held, header)))
     }
   }
+  # With options(warn = 2), a warning becomes an error. It must not replace the
+  # error that stopped the run, so its text is printed as a message.
+  close_stopped <- function() {
+    withCallingHandlers(
+      tryCatch(close("stopped"), error = function(e) message(conditionMessage(e))),
+      warning = function(w) {
+        if (getOption("warn") >= 2) {
+          message(conditionMessage(w))
+          invokeRestart("muffleWarning")
+        }
+      }
+    )
+  }
 
   # These handlers listen without unwinding, so an error keeps its traceback.
   data <- withCallingHandlers(
     expr,
+    mockdata_records = function(r) add(r$problems),
     warning = function(w) {
       if (inherits(w, "mockdata_problems")) {
         add(w$problems)
@@ -189,7 +218,10 @@
     },
     error = function(e) {
       add(if (inherits(e, "mockdata_problems")) e$problems else .as_problem(e))
-      close("stopped")
+      close_stopped()
+      e$problems <- problems
+      class(e) <- unique(c("mockdata_problems", class(e)))
+      stop(e)
     }
   )
   attr(data, "mockdata_problems") <- problems
@@ -201,7 +233,8 @@
 #'
 #' `mock_data_problems()` returns one row for each problem that
 #' [create_mock_data()] met, from the data it returned or from the error it
-#' stopped with.
+#' stopped with. An error carries every problem of the run and not only the one
+#' that stopped it.
 #'
 #' @param x A data frame from [create_mock_data()], or an error caught with
 #'   [tryCatch()].
