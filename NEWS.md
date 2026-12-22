@@ -6,6 +6,10 @@
   name columns after the source variables in `variableStart`, so that
   `recodeflow::rec_with_table()` can recode the mock data. The default,
   `"harmonized"`, is unchanged. (#67)
+- `create_mock_data()` and `mock_spec_from_recodeflow()` now try every variable
+  before stopping. One error lists all the variables that cannot be generated,
+  with the reason for each. They used to stop at the first. The error has class
+  `mockdata_problems` and carries the list as a data frame. (#72)
 
 ## Bug fixes
 

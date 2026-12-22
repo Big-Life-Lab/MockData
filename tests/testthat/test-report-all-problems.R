@@ -1,0 +1,144 @@
+# #72: one error lists every variable that cannot be generated, with reasons.
+
+problem_variables <- function(names, types = "Continuous", ...) {
+  data.frame(
+    variable = names, variableType = types,
+    rType = ifelse(types == "Categorical", "factor", "double"),
+    role = "enabled", databaseStart = "cycle1",
+    ..., stringsAsFactors = FALSE
+  )
+}
+
+problem_details <- function(names, rec_start, rec_end = "copy") {
+  data.frame(
+    variable = names, databaseStart = "cycle1", recStart = rec_start,
+    recEnd = rec_end, stringsAsFactors = FALSE
+  )
+}
+
+issue_variables <- problem_variables(
+  c("sex", "years_a", "years_b"), c("Categorical", "Continuous", "Continuous")
+)
+issue_details <- problem_details(
+  c("sex", "sex", "years_a", "years_b"), c("1", "2", "copy", "copy"),
+  c("1", "2", "copy", "copy")
+)
+
+catch_problems <- function(expr) tryCatch(expr, error = identity)
+
+test_that("one error lists every variable that cannot be generated (#72)", {
+  err <- catch_problems(
+    create_mock_data("cycle1", issue_variables, issue_details, n = 5, seed = 1)
+  )
+  text <- conditionMessage(err)
+
+  expect_match(text, "2 of 3 variables cannot be generated", fixed = TRUE)
+  expect_match(text, "'years_a'", fixed = TRUE)
+  expect_match(text, "'years_b'", fixed = TRUE)
+  expect_match(text, "has no parseable continuous range in recStart", fixed = TRUE)
+  expect_no_match(text, "'sex'", fixed = TRUE)
+  expect_match(text, "validate = FALSE", fixed = TRUE)
+})
+
+test_that("the error says what the worksheet holds and what to write instead", {
+  text <- conditionMessage(catch_problems(
+    mock_spec_from_recodeflow(issue_variables[2, ], issue_details)
+  ))
+
+  expect_match(text, "recStart is 'copy'", fixed = TRUE)
+  expect_match(text, "such as [0,100]", fixed = TRUE)
+})
+
+test_that("a variable without detail rows is told apart from one with only missing codes", {
+  variables <- problem_variables(c("absent", "only_missing"))
+  details <- problem_details("only_missing", "99", "NA::b")
+  problems <- catch_problems(mock_spec_from_recodeflow(variables, details))$problems
+
+  expect_equal(problems$where, c("absent", "only_missing"))
+  expect_match(problems$cause[1], "no matching rows")
+  expect_match(problems$cause[2], "only missing codes")
+})
+
+test_that("one problem is reported without a count or a list", {
+  err <- catch_problems(mock_spec_from_recodeflow(issue_variables[1:2, ], issue_details))
+
+  expect_match(conditionMessage(err), "^Variable 'years_a' has no parseable")
+})
+
+test_that("the error carries the problems as a data frame", {
+  err <- catch_problems(
+    create_mock_data("cycle1", issue_variables, issue_details, n = 5, seed = 1)
+  )
+
+  expect_s3_class(err, "mockdata_problems")
+  expect_named(err$problems, c("level", "where", "problem", "cause", "action"))
+  expect_equal(err$problems$where, c("years_a", "years_b"))
+  expect_equal(err$problems$level, c("error", "error"))
+})
+
+test_that("invalid settings are listed with unreadable worksheet rows", {
+  variables <- problem_variables(
+    c("years_a", "wait"),
+    distribution = c(NA, "exponential")
+  )
+  details <- problem_details(c("years_a", "wait"), c("copy", "[0,100]"))
+  problems <- catch_problems(mock_spec_from_recodeflow(variables, details))$problems
+
+  expect_equal(problems$where, c("years_a", "wait"))
+  expect_match(problems$problem[2], "requires rate > 0", fixed = TRUE)
+})
+
+test_that("variables with the same problem share one line, and others keep their own", {
+  variables <- problem_variables(c("years_a", "years_b", "years_c"))
+  details <- problem_details(c("years_a", "years_b", "years_c"), c("copy", "copy", "N/A"))
+  text <- conditionMessage(catch_problems(mock_spec_from_recodeflow(variables, details)))
+  lines <- strsplit(text, "\n")[[1]]
+
+  expect_length(lines, 3)
+  expect_match(lines[2], "^- 2 variables \\('years_a', 'years_b'\\): has no parseable")
+  expect_match(lines[3], "^- Variable 'years_c' has no parseable")
+})
+
+test_that("a problem record does not repeat the variable name", {
+  problems <- catch_problems(
+    mock_spec_from_recodeflow(issue_variables, issue_details)
+  )$problems
+
+  expect_equal(problems$problem[1], "has no parseable continuous range in recStart.")
+  expect_equal(problems$problem[1], problems$problem[2])
+})
+
+test_that("an error that does not name its variable is given the name", {
+  err <- structure(
+    class = c("simpleError", "error", "condition"),
+    list(message = "subscript out of bounds", call = NULL)
+  )
+
+  expect_equal(.format_problems(.as_problem(err, "age")), "Variable 'age' failed: subscript out of bounds")
+})
+
+test_that("a list too long for an R error is also printed in full", {
+  names <- sprintf("long_variable_name_%02d", 1:60)
+  variables <- problem_variables(names)
+  details <- problem_details(names, "copy")
+  printed <- character(0)
+  err <- withCallingHandlers(
+    catch_problems(create_mock_data("cycle1", variables, details, n = 5, seed = 1)),
+    message = function(m) {
+      printed <<- c(printed, conditionMessage(m))
+      invokeRestart("muffleMessage")
+    }
+  )
+
+  expect_length(printed, 1)
+  absent_from <- function(text) names[!vapply(names, grepl, logical(1), x = text)]
+  expect_equal(absent_from(printed), character(0))
+  expect_equal(absent_from(conditionMessage(err)), character(0))
+  expect_match(conditionMessage(err), "^60 of 60 variables cannot be generated \\(full list printed above\\)")
+})
+
+test_that("a short list is not printed twice", {
+  expect_no_message(catch_problems(
+    create_mock_data("cycle1", issue_variables, issue_details, n = 5, seed = 1)
+  ))
+})

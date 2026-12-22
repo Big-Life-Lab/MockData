@@ -114,37 +114,40 @@
     return(NULL)
   }
 
+  # Survival dates are generated only by the v0.4 pipeline (ADR
+  # v05-survival-dates D10): validate = FALSE would stop on anchored metadata
+  # or silently drop survival dates, so it is not offered then.
+  advice <- paste0(
+    "Metadata validation failed while building the v0.4 specification. ",
+    if (.has_survival_metadata(variables)) {
+      paste0(
+        "Fix the metadata as the message above describes. Survival dates ",
+        "are generated only by the v0.4 pipeline, so validate = FALSE is ",
+        "not a workaround for survival dates."
+      )
+    } else {
+      paste0(
+        "Fix the metadata (for exponential variables, supply a positive ",
+        "'rate'), or call create_mock_data() with validate = FALSE to use ",
+        "the legacy generator, which warns and substitutes a uniform draw ",
+        "for invalid distribution parameters."
+      )
+    }
+  )
   spec <- tryCatch(
-    mock_spec_from_recodeflow(
-      variables = variables,
-      variable_details = variable_details,
+    .recodeflow_spec(
+      variables,
+      variable_details,
       databaseStart = .create_mock_data_v04_database_filter(variables, databaseStart),
-      role = "enabled"
+      advice = advice
     ),
     error = function(e) {
-      # Survival dates are generated only by the v0.4 pipeline (ADR
-      # v05-survival-dates D10): validate = FALSE would stop on anchored
-      # metadata or silently drop survival dates, so it is not offered then.
-      advice <- if (.has_survival_metadata(variables)) {
-        paste0(
-          "Fix the metadata as the message above describes. Survival dates ",
-          "are generated only by the v0.4 pipeline, so validate = FALSE is ",
-          "not a workaround for survival dates."
-        )
-      } else {
-        paste0(
-          "Fix the metadata (for exponential variables, supply a positive ",
-          "'rate'), or call create_mock_data() with validate = FALSE to use ",
-          "the legacy generator, which warns and substitutes a uniform draw ",
-          "for invalid distribution parameters."
-        )
+      # This error already carries the advice. Two tryCatch() handlers would
+      # not work: the second would catch what the first re-raises.
+      if (inherits(e, "mockdata_problems")) {
+        stop(e)
       }
-      stop(
-        conditionMessage(e), "\n",
-        "Metadata validation failed while building the v0.4 specification. ",
-        advice,
-        call. = FALSE
-      )
+      stop(conditionMessage(e), "\n", advice, call. = FALSE)
     }
   )
 
@@ -240,6 +243,10 @@
 #' set `anchor`) are generated only by the v0.4 pipeline: if the legacy path
 #' is selected for metadata that sets `anchor`, `create_mock_data()` stops and
 #' names the survival variables.
+#'
+#' If any variable cannot be generated, one error lists them all, with the
+#' reason for each. The list is also available as a data frame; see the Details
+#' of [mock_spec_from_recodeflow()].
 #'
 #' In the v0.4 path, baseline generation and post-processing draw from distinct,
 #' independent sub-streams derived from a single `seed`; output is reproducible

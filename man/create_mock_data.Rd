@@ -87,6 +87,10 @@ set \code{anchor}) are generated only by the v0.4 pipeline: if the legacy path
 is selected for metadata that sets \code{anchor}, \code{create_mock_data()} stops and
 names the survival variables.
 
+If any variable cannot be generated, one error lists them all, with the
+reason for each. The list is also available as a data frame; see the Details
+of \code{\link[=mock_spec_from_recodeflow]{mock_spec_from_recodeflow()}}.
+
 In the v0.4 path, baseline generation and post-processing draw from distinct,
 independent sub-streams derived from a single \code{seed}; output is reproducible
 for a given seed and package version but changed in v0.5 (see NEWS).

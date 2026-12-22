@@ -199,7 +199,16 @@
 .recodeflow_range <- function(details, variable, kind) {
   valid_rows <- .recodeflow_valid_rows(details)
   if (is.null(valid_rows) || nrow(valid_rows) == 0) {
-    stop("Variable '", variable, "' has no valid recodeflow detail rows for range extraction.", call. = FALSE)
+    .stop_problem(
+      variable,
+      "has no valid recodeflow detail rows for range extraction.",
+      cause = if (is.null(details) || nrow(details) == 0) {
+        "variable_details has no matching rows."
+      } else {
+        "variable_details has only missing codes, 'else' or derived rows."
+      },
+      action = .range_advice(kind)
+    )
   }
 
   for (i in seq_len(nrow(valid_rows))) {
@@ -222,7 +231,22 @@
     }
   }
 
-  stop("Variable '", variable, "' has no parseable ", kind, " range in recStart.", call. = FALSE)
+  found <- unique(as.character(valid_rows$recStart))
+  .stop_problem(
+    variable,
+    paste0("has no parseable ", kind, " range in recStart."),
+    cause = paste0(
+      "recStart is ", paste0("'", head(found, 3), "'", collapse = ", "),
+      if (length(found) > 3) paste0(" and ", length(found) - 3, " more"), "."
+    ),
+    action = .range_advice(kind)
+  )
+}
+
+#' @noRd
+.range_advice <- function(kind) {
+  example <- if (kind == "date") "[2001-01-01,2001-12-31]" else "[0,100]"
+  paste0("Add a row with the range of valid values, such as ", example, ".")
 }
 
 # Largest number of codes that one decimal range may expand to.
@@ -560,6 +584,14 @@
 #' a variable that is derived in another database is still included. Set `exclude_derived = FALSE` only when you want those rows to
 #' appear in the adapter input and fail or be handled by later formula support.
 #'
+#' Every variable is tried before the function stops, and one error lists all
+#' those that cannot be generated, with variables that share a problem on one
+#' line. The error has class `mockdata_problems`. Its
+#' `problems` element is a data frame with one row per problem and the columns
+#' `level`, `where` (the variable), `problem`, `cause` and `action`. Checks that
+#' compare variables, such as whether an `anchor` exists, run once every
+#' variable is valid on its own.
+#'
 #' CSV path inputs are read with `stringsAsFactors = FALSE`,
 #' `check.names = FALSE`, and `na.strings = c("", "NA")` so path-based inputs
 #' preserve recodeflow column names and treat blank metadata cells like missing
@@ -615,6 +647,23 @@ mock_spec_from_recodeflow <- function(variables,
                                       exclude_derived = TRUE,
                                       spec_version = .mock_spec_version,
                                       model_hint = "auto") {
+  .recodeflow_spec(
+    variables, variable_details, databaseStart, role, exclude_derived,
+    spec_version, model_hint
+  )
+}
+
+#' @noRd
+# Body of mock_spec_from_recodeflow(). `advice` is added after the list of
+# problems, so that create_mock_data() can mention its own arguments.
+.recodeflow_spec <- function(variables,
+                             variable_details,
+                             databaseStart,
+                             role = "enabled",
+                             exclude_derived = TRUE,
+                             spec_version = .mock_spec_version,
+                             model_hint = "auto",
+                             advice = NULL) {
   variables <- .read_recodeflow_table(variables, "variables")
   variables <- .migrate_garbage_aliases(variables)
   .recodeflow_required_columns(variables, "variable", "variables")
@@ -671,11 +720,31 @@ mock_spec_from_recodeflow <- function(variables,
     stop("No non-derived variables remain after filtering.", call. = FALSE)
   }
 
+  # Try every variable before stopping, so one error can list all of them (#72).
+  problems <- list()
   spec_variables <- lapply(seq_len(nrow(variables)), function(i) {
     var_row <- variables[i, , drop = FALSE]
-    details <- .filter_recodeflow_details(variable_details, var_row$variable[1], databaseStart)
-    .recodeflow_to_spec_variable(var_row, details, databaseStart)
+    name <- .row_character(var_row, "variable", paste("row", i))
+    tryCatch(
+      {
+        details <- .filter_recodeflow_details(variable_details, var_row$variable[1], databaseStart)
+        spec_variable <- .recodeflow_to_spec_variable(var_row, details, databaseStart)
+        invalid <- .validate_mock_spec_variable(spec_variable)
+        if (length(invalid) > 0) {
+          problems[[i]] <<- .problem(name, .without_variable_name(invalid, name))
+        }
+        spec_variable
+      },
+      error = function(e) {
+        problems[[i]] <<- .as_problem(e, name)
+        NULL
+      }
+    )
   })
+  problems <- do.call(rbind, problems)
+  if (!is.null(problems)) {
+    .stop_for_problems(problems, total = nrow(variables), advice = advice)
+  }
 
   provenance <- list(adapter = "recodeflow", source = "variables+variable_details")
   if (!is.null(databaseStart)) {
