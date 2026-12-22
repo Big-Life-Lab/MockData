@@ -48,7 +48,9 @@ generic table. It uses exact role and \code{databaseStart} token matching, parse
 valid ranges from \code{recStart}, classifies missing codes from \code{recEnd} values
 that begin with \verb{NA::} (expanding a range such as \verb{[997,999]} or
 \verb{[999.97,999.99]} into its individual codes, at the number of decimals
-written, with the row's proportion split equally), preserves
+written, with the row's proportion split equally), expands category ranges
+such as \verb{[3,5]} or \verb{[3,6)} into codes in the same way (at most 100 evenly
+spaced codes for each range), preserves other
 categorical levels and proportions, carries
 \verb{garbage_*} settings into \code{garbage_rules}, and builds a survival date
 (\code{\link[=mock_spec_survival]{mock_spec_survival()}}) from any date row that sets \code{anchor}, reading
@@ -66,9 +68,15 @@ Every variable is tried before the function stops, and one error lists all
 those that cannot be generated, with variables that share a problem on one
 line. The error has class \code{mockdata_problems}. Its
 \code{problems} element is a data frame with one row per problem and the columns
-\code{level}, \code{where} (the variable), \code{problem}, \code{cause} and \code{action}. Checks that
-compare variables, such as whether an \code{anchor} exists, run once every
-variable is valid on its own.
+\code{level}, \code{where} (the variable), \code{problem}, \code{cause} and \code{action}.
+
+The list covers what can be checked from the worksheets, one variable at a
+time: variable types, ranges, categories, missing codes, proportions,
+distributions, garbage settings and whether a formula can be read. Two kinds
+of problem are found later. Checks that compare variables, such as whether an
+\code{anchor} exists, run once every variable is valid on its own. Problems that
+appear only while data are drawn, such as a formula that fails, stop at the
+first.
 
 CSV path inputs are read with \code{stringsAsFactors = FALSE},
 \code{check.names = FALSE}, and \code{na.strings = c("", "NA")} so path-based inputs

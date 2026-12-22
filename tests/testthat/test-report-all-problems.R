@@ -142,3 +142,37 @@ test_that("a short list is not printed twice", {
     create_mock_data("cycle1", issue_variables, issue_details, n = 5, seed = 1)
   ))
 })
+
+garbage_variables <- function(names, proportion, range) {
+  problem_variables(names, garbage_high_prop = proportion, garbage_high_range = range)
+}
+
+test_that("garbage settings that cannot be used are listed before any data are generated", {
+  names <- c("no_range", "unreadable", "too_large", "fine", "unused")
+  variables <- garbage_variables(
+    names, c(0.1, 0.1, 1.5, 0.1, 0), c("", "high", "[60,99]", "[60,99]", "")
+  )
+  problems <- catch_problems(
+    create_mock_data("cycle1", variables, problem_details(names, "[1,5]"), n = 5, seed = 1)
+  )$problems
+
+  expect_equal(problems$where, c("no_range", "unreadable", "too_large"))
+  expect_match(problems$problem[1], "garbage rule 'high' is missing a range")
+  expect_match(problems$problem[2], "garbage range that cannot be read: 'high'")
+  expect_match(problems$problem[3], "garbage rule 'high' needs a proportion from 0 to 1")
+})
+
+test_that("a garbage range must be dates for a date variable and numbers for others", {
+  variables <- problem_variables(
+    c("visit", "age"), c("Date", "Continuous"),
+    garbage_high_prop = 0.1, garbage_high_range = c("[60,99]", "[2030-01-01,2030-12-31]")
+  )
+  variables$rType[1] <- "date"
+  details <- problem_details(c("visit", "age"), c("[2001-01-01,2001-12-31]", "[1,5]"))
+  problems <- catch_problems(
+    create_mock_data("cycle1", variables, details, n = 5, seed = 1)
+  )$problems
+
+  expect_equal(problems$where, c("visit", "age"))
+  expect_match(problems$problem, "garbage range")
+})

@@ -34,6 +34,7 @@
 #' The variableStart cell for one variable: details first, then variables
 #'
 #' rec_with_table() reads the details sheet, so it wins if the sheets disagree.
+#' `variables` holds only the enabled rows for this database.
 #' @noRd
 .variable_start_cell <- function(variable, variables, variable_details, database) {
   cells <- character(0)
@@ -53,6 +54,125 @@
   if (length(cells) > 0) cells[1] else NA_character_
 }
 
+#' The recStart entries that recodeflow compares with source values
+#' @noRd
+.source_rows <- function(variable, variable_details, database) {
+  if (is.null(variable_details)) {
+    return(character(0))
+  }
+  if (!"databaseStart" %in% names(variable_details)) {
+    database <- NULL
+  }
+  details <- .filter_recodeflow_details(variable_details, variable, database)
+  rows <- trimws(as.character(details$recStart))
+  unique(rows[!is.na(rows) & !rows %in% c("", "else", "copy", "N/A") &
+    !grepl("^(DerivedVar|Func)::|^garbage_", rows, ignore.case = TRUE)])
+}
+
+#' Which `values` does each recStart entry read? One column per entry.
+#' @noRd
+.rows_reading <- function(values, rows) {
+  numbers <- suppressWarnings(as.numeric(values))
+  read <- vapply(rows, function(row) {
+    range <- if (grepl("^[[(]", row)) parse_range_notation(row, range_type = "continuous")
+    if (is.null(range) || inherits(range$min, "Date")) {
+      code <- suppressWarnings(as.numeric(row))
+      return(if (is.na(code)) values == row else !is.na(numbers) & numbers == code)
+    }
+    above <- if (range$min_inclusive) numbers >= range$min else numbers > range$min
+    below <- if (range$max_inclusive) numbers <= range$max else numbers < range$max
+    !is.na(numbers) & above & below
+  }, logical(length(values)))
+  matrix(read, nrow = length(values), ncol = length(rows))
+}
+
+#' Values that stand for everything one variable can generate
+#'
+#' All the codes of a categorical variable. For a continuous one, the ends of
+#' its range, its missing codes, and points on and between the limits (`breaks`)
+#' used by the variables that share its source.
+#' @noRd
+.values_to_test <- function(column, rows, breaks) {
+  if (!is.numeric(column)) {
+    return(unique(unlist(lapply(rows, .category_range_codes))))
+  }
+  ranges <- lapply(rows, parse_range_notation)
+  usable <- which(vapply(ranges, function(range) is.numeric(range$min), logical(1)))
+  if (length(usable) == 0) {
+    return(character(0))
+  }
+  # The generator draws from the first range; other rows are missing codes.
+  range <- c(ranges[[usable[1]]]$min, ranges[[usable[1]]]$max)
+  points <- sort(unique(c(range, breaks[breaks > range[1] & breaks < range[2]])))
+  between <- (head(points, -1) + points[-1]) / 2
+  if (is.integer(column)) between <- floor(between)
+  c(as.character(unique(c(points, between))), unlist(lapply(rows[-usable[1]], .category_range_codes)))
+}
+
+#' Choose which variable supplies the values of a source that several share
+#'
+#' Prefers the variable whose values the others can read and whose values reach
+#' the most of their rows. If two are equal, a continuous variable is preferred,
+#' then the first in variable_details. Uses the worksheets and not the generated
+#' values, so the choice does not depend on the seed or on `n`.
+#' @return A list: the chosen `variable`, and `unread`, a named list of example
+#'   values that each other variable cannot read.
+#' @noRd
+.choose_source_variable <- function(sharing, data, variable_details, database) {
+  rows <- lapply(sharing, .source_rows, variable_details, database)
+  names(rows) <- sharing
+  ends <- unlist(lapply(unlist(rows), function(row) {
+    range <- parse_range_notation(row)
+    if (is.numeric(range$min)) c(range$min, range$max)
+  }))
+
+  candidates <- lapply(sharing, function(variable) {
+    values <- .values_to_test(data[[variable]], rows[[variable]], ends)
+    others <- rows[setdiff(sharing, variable)]
+    others <- others[lengths(others) > 0]
+    if (length(values) == 0 || length(others) == 0) {
+      return(list(score = 0, unread = list()))
+    }
+    read <- lapply(others, function(other) .rows_reading(values, other))
+    unread <- lapply(read, function(matches) values[rowSums(matches) == 0])
+    reached <- vapply(read, function(matches) mean(colSums(matches) > 0), numeric(1))
+    list(
+      score = round(mean(reached) - mean(lengths(unread) / length(values)), 6),
+      unread = unread[lengths(unread) > 0]
+    )
+  })
+
+  scores <- vapply(candidates, `[[`, numeric(1), "score")
+  continuous <- vapply(data[sharing], is.numeric, logical(1))
+  best <- order(-scores, !continuous, match(sharing, variable_details$variable))[1]
+  list(variable = sharing[best], unread = candidates[[best]]$unread)
+}
+
+#' Source columns hold numbers, as survey files do
+#'
+#' recodeflow reads a factor by the position of its levels, so the code 9 in the
+#' levels 1, 2, 6, 9 would be read as 4.
+#' @noRd
+.source_values <- function(column, variable) {
+  if (is.factor(column)) {
+    column <- as.character(column)
+  }
+  if (!is.character(column)) {
+    return(column)
+  }
+  if (any(grepl("^[[(].*[,;].*[])]$", column))) {
+    stop(
+      "Variable '", variable, "' holds the text of a range, such as '",
+      grep("^[[(].*[,;].*[])]$", column, value = TRUE)[1], "', which is not a source ",
+      "value. The legacy generator does this. Use validate = TRUE, or ",
+      "column_names = \"harmonized\".",
+      call. = FALSE
+    )
+  }
+  numbers <- suppressWarnings(as.numeric(column))
+  if (anyNA(numbers[!is.na(column)])) column else numbers
+}
+
 #' Rename generated columns from harmonized to source variables
 #'
 #' Runs after every generation stage, because formulas and survival anchors
@@ -65,6 +185,13 @@
       "or variable_details.",
       call. = FALSE
     )
+  }
+  # The same rows as were used to generate the data.
+  if ("role" %in% names(variables)) {
+    variables <- variables[.role_matches(variables$role, "enabled", ignore.case = TRUE), , drop = FALSE]
+  }
+  if ("databaseStart" %in% names(variables)) {
+    variables <- .filter_recodeflow_by_database(variables, database, allow_empty = TRUE)
   }
 
   harmonized <- names(data)
@@ -83,31 +210,48 @@
   }
   source[source == ""] <- harmonized[source == ""]
 
-  repeated <- duplicated(source)
-  if (any(repeated)) {
-    shared <- unique(source[repeated])
-    kept <- harmonized[match(shared, source)]
-    dropped <- vapply(shared, function(name) {
-      paste(harmonized[repeated & source == name], collapse = ", ")
+  shared <- unique(source[duplicated(source)])
+  choices <- lapply(shared, function(name) {
+    .choose_source_variable(harmonized[source == name], data, variable_details, database)
+  })
+  chosen <- vapply(choices, `[[`, character(1), "variable")
+  dropped <- source %in% shared & !harmonized %in% chosen
+  if (length(shared) > 0) {
+    others <- vapply(shared, function(name) {
+      paste(harmonized[dropped & source == name], collapse = ", ")
     }, character(1))
     .inform_problem(
-      harmonized[repeated],
+      harmonized[dropped],
       "shares its source variable with another variable, so it has no column of its own.",
       paste0(
         "Some variables share a source variable, so one column is returned for each source: ",
-        paste0(shared, " (from ", kept, "; also the source of ", dropped, ")", collapse = "; ")
+        paste0(shared, " (from ", chosen, "; also the source of ", others, ")", collapse = "; ")
       )
     )
   }
+  for (i in seq_along(choices)) {
+    unread <- choices[[i]]$unread
+    for (variable in names(unread)) {
+      .warn_problem(
+        variable,
+        paste0(
+          "cannot read some values of its source '", shared[i], "', which come from '",
+          chosen[i], "', so recodeflow will use its 'else' row for them."
+        ),
+        cause = paste0("They include ", paste(head(unread[[variable]], 3), collapse = ", "), ".")
+      )
+    }
+  }
 
   diagnostics <- attr(data, "mockdata_diagnostics", exact = TRUE)
-  data <- data[!repeated]
-  names(data) <- source[!repeated]
+  data <- data[!dropped]
+  data[] <- Map(.source_values, data, names(data))
+  names(data) <- source[!dropped]
   if (!is.null(diagnostics)) {
-    kept_diagnostics <- diagnostics$variables[harmonized[!repeated]]
+    kept_diagnostics <- diagnostics$variables[harmonized[!dropped]]
     diagnostics$variables <- stats::setNames(
       Map(function(entry, name) c(entry, list(harmonized_variable = name)),
-          kept_diagnostics, harmonized[!repeated]),
+          kept_diagnostics, harmonized[!dropped]),
       names(data)
     )
     attr(data, "mockdata_diagnostics") <- diagnostics

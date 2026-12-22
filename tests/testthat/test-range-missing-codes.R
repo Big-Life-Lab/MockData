@@ -148,3 +148,12 @@ test_that("the minimal example's non-survival variables generate via the v0.4 pi
   expect_true(all(c("age", "smoking", "BMI", "height", "weight") %in% names(result)))
   expect_true(any(result$BMI %in% c(997, 998, 999)))
 })
+
+test_that("the precision written is kept when both ends are whole numbers", {
+  tenths <- .expand_range_missing_codes("[997.0,998.0]", 1, "age")
+  expect_equal(tenths$codes, c("997", "997.1", "997.2", "997.3", "997.4", "997.5",
+                               "997.6", "997.7", "997.8", "997.9", "998"))
+  # An integer variable cannot hold tenths, and whole numbers lose nothing.
+  whole <- .expand_range_missing_codes("[997.0,999.0]", 1, "age", rtype = "integer")
+  expect_equal(whole$codes, c("997", "998", "999"))
+})

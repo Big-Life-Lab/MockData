@@ -4,8 +4,10 @@
 
 - `create_mock_data()` gains `column_names`. Use `column_names = "source"` to
   name columns after the source variables in `variableStart`, so that
-  `recodeflow::rec_with_table()` can recode the mock data. The default,
-  `"harmonized"`, is unchanged. (#67)
+  `recodeflow::rec_with_table()` can recode the mock data. Numeric codes are
+  returned as numbers and not as factors. When variables share a source, the
+  values come from the one that the others can read best. The default is
+  `"harmonized"`. (#67)
 - `create_mock_data()` and `mock_spec_from_recodeflow()` now try every variable
   before stopping. One error lists all the variables that cannot be generated,
   with the reason for each. They used to stop at the first. The error has class
@@ -18,9 +20,15 @@
 - New `mock_data_problems()` lists the problems from a run as a data frame.
 - `create_mock_data()` gains `log_file`, the path of an optional run file. It
   records the settings, seed, package versions, worksheet checksums and problems.
+- Garbage settings are checked before any data are generated: the proportion,
+  whether the range can be read, and whether it suits the variable. Direct
+  `mock_spec()` calls are checked too. (#72)
 
 ## Bug fixes
 
+- Category ranges, such as `[3,5]` or `[3,6)`, now give separate codes. The text
+  of the range used to be written into the data. Seeded values change for
+  variables with such ranges. (#68)
 - Missing-code ranges with decimals, such as `[999.97,999.99]`, now expand to
   their individual codes. They used to stop generation of the whole dataset.
   On a variable with `rType = "integer"` they are still an error, because the

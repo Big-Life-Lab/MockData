@@ -52,12 +52,13 @@ test_that("both forms of variableStart give the source name for each database", 
   expect_named(two, c("SMKC_1", "WGT", "AGE"))
 })
 
-test_that("only the names change", {
+test_that("the values do not change", {
   md <- source_metadata()
   default <- create_mock_data("cycle1", md$variables, md$details, n = 20, seed = 1)
   source <- suppressMessages(generate_source(md))
-  expect_identical(source$SMKA_1, default$smoker)
-  expect_identical(source$AGEA, default$age_group)
+  expect_equal(as.character(source$SMKA_1), as.character(default$smoker))
+  expect_equal(as.character(source$AGEA), as.character(default$age_group))
+  expect_identical(source$WGT, default$weight)
 })
 
 test_that("variables that share a source give one column and a message", {
@@ -112,33 +113,121 @@ test_that("the legacy generator also returns source names", {
   expect_named(result, c("SMKA_1", "WGT", "AGEA"))
 })
 
-test_that("rec_with_table() finds every source variable", {
-  skip_if_not_installed("recodeflow")
+# recodeflow reads a factor by the position of its levels, so 9 in the codes
+# 1, 2, 6, 9 would be read as 4.
+test_that("source columns are numbers when every code is a number", {
   md <- source_metadata()
-  md$variables <- md$variables[1:2, ]
-  md$variables$label <- md$variables$labelLong <- md$variables$variable
-  md$variables$units <- "N/A"
-  md$details <- md$details[1:4, ]
-  md$details <- transform(
-    md$details,
-    variableStart = rep(md$variables$variableStart, each = 2),
-    typeStart = rep(c("cat", "cont"), each = 2), typeEnd = rep(c("cat", "cont"), each = 2),
-    dummyVariable = "N/A", numValidCat = "N/A", catLabel = "", catLabelLong = "",
-    units = "N/A", notes = ""
+  md$details$recStart[1:2] <- c("6", "9")
+  result <- suppressMessages(generate_source(md))
+  expect_type(result$SMKA_1, "double")
+  expect_true(all(result$SMKA_1 %in% c(6, 9)))
+
+  md$details$recStart[1:2] <- c("Y", "N")
+  expect_type(suppressMessages(generate_source(md))$SMKA_1, "character")
+})
+
+test_that("only the requested database's row in variables gives the source name", {
+  md <- source_metadata()
+  one <- two <- md$variables[1, ]
+  one[c("databaseStart", "variableStart")] <- c("cycle1", "[SMK_ONE]")
+  two[c("databaseStart", "variableStart")] <- c("cycle2", "[SMK_TWO]")
+  off <- one
+  off[c("role", "variableStart")] <- c("disabled", "[SMK_OFF]")
+  md$variables <- rbind(off, one, two)
+  expect_named(generate_source(md, "cycle1"), "SMK_ONE")
+  expect_named(generate_source(md, "cycle2"), "SMK_TWO")
+})
+
+# Two variables that read one source: `group` puts it in ranges, `years` copies it.
+shared_metadata <- function(years = "[3,60]", group = c("[3,6)", "[6,11)", "[11,60]")) {
+  n <- length(group)
+  list(
+    variables = data.frame(
+      variable = c("group", "years"), variableType = c("Categorical", "Continuous"),
+      rType = c("factor", "double"), role = "enabled", databaseStart = "cycle1",
+      variableStart = "[AGE_FIRST]", stringsAsFactors = FALSE
+    ),
+    details = data.frame(
+      variable = c(rep("group", n + 1), "years", "years"), databaseStart = "cycle1",
+      variableStart = "[AGE_FIRST]", recStart = c(group, "[997,999]", years, "[997,999]"),
+      recEnd = c(seq_len(n), "NA::b", "copy", "NA::b"),
+      proportion = c(rep(0.8 / n, n), 0.2, 0.8, 0.2), stringsAsFactors = FALSE
+    )
   )
-  data <- suppressMessages(generate_source(md, "cycle2"))
+}
+
+test_that("the chosen source does not depend on the order of the variables", {
+  md <- shared_metadata()
+  kept <- function(md) {
+    data <- suppressMessages(generate_source(md))
+    attr(data, "mockdata_diagnostics")$variables$AGE_FIRST$harmonized_variable
+  }
+  first <- kept(md)
+  md$variables <- md$variables[2:1, ]
+  expect_equal(kept(md), first)
+})
+
+test_that("a continuous variable defined on category codes does not replace the categories", {
+  # `years` turns the codes 1, 2, 3 into midpoints; on its own it generates only 1.
+  md <- shared_metadata(years = "1", group = c("1", "2", "3"))
+  md$variables <- md$variables[2:1, ]
+  expect_setequal(setdiff(unique(suppressMessages(generate_source(md))$AGE_FIRST), 997:999), 1:3)
+})
+
+test_that("values that another variable cannot read give a warning that names it", {
+  expect_warning(
+    suppressMessages(generate_source(shared_metadata(years = "[100,200]"))),
+    "AGE_FIRST.*'(years|group)'"
+  )
+  expect_no_warning(suppressMessages(generate_source(shared_metadata())))
+})
+
+# ---- Against recodeflow ------------------------------------------------------
+
+skip_without_recodeflow <- function() {
+  # Earlier versions cannot read these worksheets.
+  skip_if_not_installed("recodeflow", "0.1.2")
+}
+
+# recodeflow needs columns that MockData does not use.
+recode <- function(data, md, database) {
+  variables <- transform(md$variables, label = variable, labelLong = variable, units = "N/A")
+  types <- ifelse(variables$variableType == "Continuous", "cont", "cat")
+  type <- types[match(md$details$variable, variables$variable)]
+  details <- transform(
+    md$details, typeStart = type, typeEnd = type, dummyVariable = "N/A",
+    numValidCat = "N/A", catLabel = "", catLabelLong = "", units = "N/A", notes = ""
+  )
   # recodeflow is not a declared dependency, so it is not called with `::`.
   rec_with_table <- getExportedValue("recodeflow", "rec_with_table")
-  warned <- character(0)
-  recoded <- withCallingHandlers(
-    suppressMessages(rec_with_table(data, md$variables, database_name = "cycle2",
-                                    variable_details = md$details)),
-    warning = function(w) {
-      warned <<- c(warned, conditionMessage(w))
-      invokeRestart("muffleWarning")
-    }
-  )
-  expect_length(warned, 0)
-  expect_identical(as.character(recoded$smoker), as.character(data$SMKC_1))
+  suppressMessages(rec_with_table(data, variables, database_name = database, variable_details = details))
+}
+
+test_that("rec_with_table() finds every source variable and reads the right codes", {
+  skip_without_recodeflow()
+  md <- source_metadata()
+  md$variables <- md$variables[1:2, ]
+  md$details <- md$details[1:4, ]
+  md$details$recStart[1:2] <- c("6", "9")
+  md$details$variableStart <- rep(md$variables$variableStart, each = 2)
+  data <- suppressMessages(generate_source(md, "cycle2"))
+  expect_no_warning(recoded <- recode(data, md, "cycle2"))
+  expect_identical(as.character(recoded$smoker), ifelse(data$SMKC_1 == 6, "1", "2"))
   expect_equal(as.numeric(recoded$weight), data$WGT)
+})
+
+test_that("rec_with_table() recodes a shared source correctly for each variable", {
+  skip_without_recodeflow()
+  md <- shared_metadata()
+  data <- suppressMessages(create_mock_data("cycle1", md$variables, md$details, n = 500, seed = 1, column_names = "source"))
+  recoded <- recode(data, md, "cycle1")
+  age <- data$AGE_FIRST
+  missing <- age >= 997
+  expect_gt(sum(missing), 0)
+  expect_equal(as.numeric(recoded$years)[!missing], age[!missing])
+  expect_true(all(is.na(as.numeric(recoded$years)[missing])))
+  expect_identical(
+    as.character(recoded$group),
+    ifelse(missing, "NA(b)", ifelse(age < 6, "1", ifelse(age < 11, "2", "3")))
+  )
 })
