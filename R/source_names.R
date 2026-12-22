@@ -56,14 +56,7 @@
 
 #' The recStart entries that recodeflow compares with source values
 #' @noRd
-.source_rows <- function(variable, variable_details, database) {
-  if (is.null(variable_details)) {
-    return(character(0))
-  }
-  if (!"databaseStart" %in% names(variable_details)) {
-    database <- NULL
-  }
-  details <- .filter_recodeflow_details(variable_details, variable, database)
+.source_rows <- function(details) {
   rows <- trimws(as.character(details$recStart))
   unique(rows[!is.na(rows) & !rows %in% c("", "else", "copy", "N/A") &
     !grepl("^(DerivedVar|Func)::|^garbage_", rows, ignore.case = TRUE)])
@@ -86,91 +79,147 @@
   matrix(read, nrow = length(values), ncol = length(rows))
 }
 
-#' Values that stand for everything one variable can generate
+#' The specification that each variable is generated from, or NULL
 #'
-#' All the codes of a categorical variable. For a continuous one, the ends of
-#' its range, its missing codes, and points on and between the limits (`breaks`)
-#' used by the variables that share its source.
+#' Built again from the worksheets, because the legacy generator has none.
 #' @noRd
-.values_to_test <- function(column, rows, breaks) {
-  if (!is.numeric(column)) {
-    return(unique(unlist(lapply(rows, .category_range_codes))))
+.source_specs <- function(harmonized, variables, variable_details, database) {
+  if (!"databaseStart" %in% names(variable_details)) {
+    database <- NULL
   }
-  ranges <- lapply(rows, parse_range_notation)
-  usable <- which(vapply(ranges, function(range) is.numeric(range$min), logical(1)))
-  if (length(usable) == 0) {
+  specs <- lapply(harmonized, function(variable) {
+    row <- variables[which(variables$variable == variable)[1], , drop = FALSE]
+    details <- .filter_recodeflow_details(variable_details, variable, database)
+    tryCatch(
+      suppressWarnings(.recodeflow_to_spec_variable(row, details, database)),
+      error = function(e) NULL
+    )
+  })
+  stats::setNames(specs, harmonized)
+}
+
+#' Valid values that stand for everything one variable can generate
+#'
+#' The levels of a categorical variable. For a continuous one, the ends of its
+#' range, and points on and between the limits (`breaks`) used by the variables
+#' that share its source.
+#' @noRd
+.values_to_test <- function(spec, breaks) {
+  if (identical(spec$type, "categorical")) {
+    return(spec$levels[spec$proportions > 0])
+  }
+  if (!identical(spec$type, "continuous")) {
     return(character(0))
   }
-  # The generator draws from the first range; other rows are missing codes.
-  range <- c(ranges[[usable[1]]]$min, ranges[[usable[1]]]$max)
+  range <- spec$range
   points <- sort(unique(c(range, breaks[breaks > range[1] & breaks < range[2]])))
   between <- (head(points, -1) + points[-1]) / 2
-  if (is.integer(column)) between <- floor(between)
-  c(as.character(unique(c(points, between))), unlist(lapply(rows[-usable[1]], .category_range_codes)))
+  if (identical(spec$rtype, "integer")) between <- floor(between)
+  as.character(unique(c(points, between)))
 }
 
 #' Choose which variable supplies the values of a source that several share
 #'
-#' Prefers the variable whose values the others can read and whose values reach
-#' the most of their rows. If two are equal, a continuous variable is preferred,
-#' then the first in variable_details. Uses the worksheets and not the generated
-#' values, so the choice does not depend on the seed or on `n`.
-#' @return A list: the chosen `variable`, and `unread`, a named list of example
-#'   values that each other variable cannot read.
+#' Prefers the variable whose valid values reach the most rows of all the
+#' variables that share the source, as a survey file holds every documented code.
+#' Ties go to the one with the fewest values that the others cannot read, then
+#' to the one whose missing codes reach the most rows, then to a continuous
+#' variable, then to the first in variable_details. Uses the
+#' specifications and not the generated values, so the choice does not depend on
+#' the seed or on `n`.
+#' @return A list: the chosen `variable`; `unread`, a named list of example
+#'   values that each other variable cannot read; and `apart`, the variables that
+#'   can read none of them.
 #' @noRd
-.choose_source_variable <- function(sharing, data, variable_details, database) {
-  rows <- lapply(sharing, .source_rows, variable_details, database)
-  names(rows) <- sharing
-  ends <- unlist(lapply(unlist(rows), function(row) {
+.choose_source_variable <- function(sharing, specs, variable_details, database) {
+  if (!"databaseStart" %in% names(variable_details)) {
+    database <- NULL
+  }
+  rows <- lapply(stats::setNames(sharing, sharing), function(variable) {
+    details <- .filter_recodeflow_details(variable_details, variable, database)
+    is_missing <- grepl("^NA::", details$recEnd)
+    list(
+      valid = .source_rows(details[!is_missing, , drop = FALSE]),
+      missing = .source_rows(details[is_missing, , drop = FALSE])
+    )
+  })
+  breaks <- unlist(lapply(unlist(lapply(rows, `[[`, "valid")), function(row) {
     range <- parse_range_notation(row)
     if (is.numeric(range$min)) c(range$min, range$max)
   }))
+  reach <- function(values, kind) {
+    kinds <- Filter(length, lapply(rows, `[[`, kind))
+    if (length(values) == 0 || length(kinds) == 0) {
+      return(0)
+    }
+    mean(vapply(kinds, function(entries) {
+      mean(colSums(.rows_reading(values, entries)) > 0)
+    }, numeric(1)))
+  }
 
   candidates <- lapply(sharing, function(variable) {
-    values <- .values_to_test(data[[variable]], rows[[variable]], ends)
-    others <- rows[setdiff(sharing, variable)]
-    others <- others[lengths(others) > 0]
-    if (length(values) == 0 || length(others) == 0) {
-      return(list(score = 0, unread = list()))
-    }
-    read <- lapply(others, function(other) .rows_reading(values, other))
-    unread <- lapply(read, function(matches) values[rowSums(matches) == 0])
-    reached <- vapply(read, function(matches) mean(colSums(matches) > 0), numeric(1))
+    spec <- specs[[variable]]
+    values <- .values_to_test(spec, breaks)
+    others <- Filter(function(row) length(row$valid) > 0, rows[setdiff(sharing, variable)])
+    unread <- lapply(others, function(other) {
+      values[rowSums(.rows_reading(values, c(other$valid, other$missing))) == 0]
+    })
+    share <- if (length(values) > 0) lengths(unread) / length(values) else numeric(0)
     list(
-      score = round(mean(reached) - mean(lengths(unread) / length(values)), 6),
-      unread = unread[lengths(unread) > 0]
+      reached = reach(values, "valid"),
+      unread_share = if (length(share) > 0) mean(share) else 0,
+      missing = reach(spec$missing_codes[spec$missing_proportions > 0], "missing"),
+      continuous = identical(spec$type, "continuous"),
+      unread = unread[lengths(unread) > 0],
+      apart = names(share)[share == 1]
     )
   })
 
-  scores <- vapply(candidates, `[[`, numeric(1), "score")
-  continuous <- vapply(data[sharing], is.numeric, logical(1))
-  best <- order(-scores, !continuous, match(sharing, variable_details$variable))[1]
-  list(variable = sharing[best], unread = candidates[[best]]$unread)
+  value <- function(name) vapply(candidates, function(candidate) as.numeric(candidate[[name]]), numeric(1))
+  best <- order(
+    -round(value("reached"), 6), round(value("unread_share"), 6),
+    -round(value("missing"), 6), -value("continuous"),
+    match(sharing, variable_details$variable)
+  )[1]
+  c(list(variable = sharing[best]), candidates[[best]][c("unread", "apart")])
+}
+
+#' What recodeflow does with a source value that no row reads
+#' @noRd
+.unread_outcome <- function(variable, variable_details, database) {
+  if (!"databaseStart" %in% names(variable_details)) {
+    database <- NULL
+  }
+  details <- .filter_recodeflow_details(variable_details, variable, database)
+  if ("else" %in% trimws(details$recStart)) {
+    return("recodeflow will use its 'else' row")
+  }
+  "it has no 'else' row, so it will be missing (NA) after recoding"
 }
 
 #' Source columns hold numbers, as survey files do
 #'
 #' recodeflow reads a factor by the position of its levels, so the code 9 in the
-#' levels 1, 2, 6, 9 would be read as 4.
+#' levels 1, 2, 6, 9 would be read as 4. The type comes from every code allowed
+#' by the specification, so that it does not depend on which were drawn.
 #' @noRd
-.source_values <- function(column, variable) {
-  if (is.factor(column)) {
-    column <- as.character(column)
-  }
-  if (!is.character(column)) {
+.source_values <- function(column, variable, spec) {
+  drawn <- as.character(column)
+  if (!is.factor(column) && !is.character(column)) {
     return(column)
   }
-  if (any(grepl("^[[(].*[,;].*[])]$", column))) {
+  if (any(grepl("^[[(].*[,;].*[])]$", drawn))) {
     stop(
       "Variable '", variable, "' holds the text of a range, such as '",
-      grep("^[[(].*[,;].*[])]$", column, value = TRUE)[1], "', which is not a source ",
+      grep("^[[(].*[,;].*[])]$", drawn, value = TRUE)[1], "', which is not a source ",
       "value. The legacy generator does this. Use validate = TRUE, or ",
       "column_names = \"harmonized\".",
       call. = FALSE
     )
   }
-  numbers <- suppressWarnings(as.numeric(column))
-  if (anyNA(numbers[!is.na(column)])) column else numbers
+  allowed <- c(drawn, levels(column), spec$levels, spec$missing_codes)
+  allowed <- allowed[!is.na(allowed)]
+  if (anyNA(suppressWarnings(as.numeric(allowed)))) drawn else as.numeric(drawn)
 }
 
 #' Rename generated columns from harmonized to source variables
@@ -210,12 +259,25 @@
   }
   source[source == ""] <- harmonized[source == ""]
 
+  specs <- .source_specs(harmonized, variables, variable_details, database)
   shared <- unique(source[duplicated(source)])
   choices <- lapply(shared, function(name) {
-    .choose_source_variable(harmonized[source == name], data, variable_details, database)
+    .choose_source_variable(harmonized[source == name], specs, variable_details, database)
   })
   chosen <- vapply(choices, `[[`, character(1), "variable")
   dropped <- source %in% shared & !harmonized %in% chosen
+  apart <- lapply(choices, `[[`, "apart")
+  if (any(lengths(apart) > 0)) {
+    pairs <- paste0(
+      shared, " (", chosen, " and ", vapply(apart, paste, character(1), collapse = ", "), ")"
+    )[lengths(apart) > 0]
+    stop(
+      "Some variables share a source variable, so one column must serve them all: ",
+      paste(pairs, collapse = "; "),
+      ". These have no values in common. Correct their recStart or variableStart entries.",
+      call. = FALSE
+    )
+  }
   if (length(shared) > 0) {
     others <- vapply(shared, function(name) {
       paste(harmonized[dropped & source == name], collapse = ", ")
@@ -229,9 +291,10 @@
     unread <- choices[[i]]$unread
     warning(
       "Source '", shared[i], "' has values from '", chosen[i], "' that other variables ",
-      "cannot read, so recodeflow will use their 'else' rows: ",
+      "cannot read: ",
       paste0("'", names(unread), "' (for example ",
              vapply(unread, function(values) paste(head(values, 3), collapse = ", "), character(1)),
+             "; ", vapply(names(unread), .unread_outcome, character(1), variable_details, database),
              ")", collapse = "; "),
       ".",
       call. = FALSE
@@ -240,7 +303,7 @@
 
   diagnostics <- attr(data, "mockdata_diagnostics", exact = TRUE)
   data <- data[!dropped]
-  data[] <- Map(.source_values, data, names(data))
+  data[] <- Map(.source_values, data, names(data), specs[names(data)])
   names(data) <- source[!dropped]
   if (!is.null(diagnostics)) {
     kept_diagnostics <- diagnostics$variables[harmonized[!dropped]]

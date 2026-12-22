@@ -24,8 +24,8 @@ source_metadata <- function() {
   )
 }
 
-generate_source <- function(md, database = "cycle1", ...) {
-  create_mock_data(database, md$variables, md$details, n = 20, seed = 1,
+generate_source <- function(md, database = "cycle1", n = 20, ...) {
+  create_mock_data(database, md$variables, md$details, n = n, seed = 1,
                    column_names = "source", ...)
 }
 
@@ -141,6 +141,7 @@ test_that("only the requested database's row in variables gives the source name"
 # Two variables that read one source: `group` puts it in ranges, `years` copies it.
 shared_metadata <- function(years = "[3,60]", group = c("[3,6)", "[6,11)", "[11,60]")) {
   n <- length(group)
+  k <- length(years)
   list(
     variables = data.frame(
       variable = c("group", "years"), variableType = c("Categorical", "Continuous"),
@@ -148,10 +149,10 @@ shared_metadata <- function(years = "[3,60]", group = c("[3,6)", "[6,11)", "[11,
       variableStart = "[AGE_FIRST]", stringsAsFactors = FALSE
     ),
     details = data.frame(
-      variable = c(rep("group", n + 1), "years", "years"), databaseStart = "cycle1",
+      variable = c(rep("group", n + 1), rep("years", k + 1)), databaseStart = "cycle1",
       variableStart = "[AGE_FIRST]", recStart = c(group, "[997,999]", years, "[997,999]"),
-      recEnd = c(seq_len(n), "NA::b", "copy", "NA::b"),
-      proportion = c(rep(0.8 / n, n), 0.2, 0.8, 0.2), stringsAsFactors = FALSE
+      recEnd = c(seq_len(n), "NA::b", rep("copy", k), "NA::b"),
+      proportion = c(rep(0.8 / n, n), 0.2, rep(0.8 / k, k), 0.2), stringsAsFactors = FALSE
     )
   )
 }
@@ -168,18 +169,54 @@ test_that("the chosen source does not depend on the order of the variables", {
 })
 
 test_that("a continuous variable defined on category codes does not replace the categories", {
-  # `years` turns the codes 1, 2, 3 into midpoints; on its own it generates only 1.
+  # A survey file holds every documented code, even those that `years` cannot read.
   md <- shared_metadata(years = "1", group = c("1", "2", "3"))
   md$variables <- md$variables[2:1, ]
-  expect_setequal(setdiff(unique(suppressMessages(generate_source(md))$AGE_FIRST), 997:999), 1:3)
+  expect_warning(data <- suppressMessages(generate_source(md)), "'years' \\(for example 2, 3")
+  expect_setequal(setdiff(unique(data$AGE_FIRST), 997:999), 1:3)
+})
+
+test_that("codes that the generator never draws do not count when choosing", {
+  # `years` lists every code, but a continuous variable draws from its first row.
+  md <- shared_metadata(years = c("1", "2", "3"), group = c("1", "2", "3"))
+  md$details$proportion <- NULL
+  for (order in list(1:2, 2:1)) {
+    md$variables <- md$variables[order, ]
+    values <- suppressMessages(generate_source(md, n = 1000))$AGE_FIRST
+    expect_setequal(values[values < 997], 1:3)
+  }
 })
 
 test_that("values that another variable cannot read give a warning that names it", {
-  expect_warning(
-    suppressMessages(generate_source(shared_metadata(years = "[100,200]"))),
-    "AGE_FIRST.*'(years|group)'"
-  )
+  md <- shared_metadata(years = "[3,80]")
   expect_no_warning(suppressMessages(generate_source(shared_metadata())))
+
+  # Neither variable reads everything that the other one lists.
+  md$details$recStart[1] <- "[1,6)"
+  expect_warning(
+    suppressMessages(generate_source(md)), "AGE_FIRST.*'(years|group)'.*no 'else' row, so it will be missing"
+  )
+  md$details <- rbind(md$details, transform(md$details[c(1, 5), ], recStart = "else", recEnd = "NA::b"))
+  expect_warning(suppressMessages(generate_source(md)), "will use its 'else' row")
+})
+
+test_that("variables that can read none of each other's values are an error", {
+  expect_error(
+    suppressMessages(generate_source(shared_metadata(years = "[100,200]"))),
+    "AGE_FIRST.*no values in common"
+  )
+})
+
+test_that("the column type comes from the allowed codes and not from the draw", {
+  md <- source_metadata()
+  md$variables <- md$variables[1, ]
+  md$details <- md$details[c(1, 2, 2), ]
+  md$details$recStart <- c("01", "02", "A")
+  for (n in c(0, 1, 100)) {
+    expect_type(generate_source(md, n = n)$SMKA_1, "character")
+  }
+  md$details$recStart <- c("1", "2", "9")
+  expect_type(generate_source(md, n = 0)$SMKA_1, "double")
 })
 
 # ---- Against recodeflow ------------------------------------------------------

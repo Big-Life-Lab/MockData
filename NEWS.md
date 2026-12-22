@@ -6,14 +6,17 @@
   name columns after the source variables in `variableStart`, so that
   `recodeflow::rec_with_table()` can recode the mock data. Numeric codes are
   returned as numbers and not as factors. When variables share a source, the
-  values come from the one that the others can read best. The default is
-  `"harmonized"`. (#67)
+  values come from the one that covers the most of the codes they list. A
+  warning names any variable that cannot read some of the values, and it is an
+  error if two of them have no values in common. The default is `"harmonized"`.
+  (#67)
 
 ## Bug fixes
 
 - Category ranges, such as `[3,5]` or `[3,6)`, now give separate codes. The text
   of the range used to be written into the data. Seeded values change for
-  variables with such ranges. (#68)
+  variables with such ranges. A range with no codes inside it, such as `(3,3)`,
+  is now an error. (#68)
 - Missing-code ranges with decimals, such as `[999.97,999.99]`, now expand to
   their individual codes. They used to stop generation of the whole dataset.
   On a variable with `rType = "integer"` they are still an error, because the

@@ -116,9 +116,10 @@ returned as numbers, as in survey files, because \code{rec_with_table()} reads a
 factor by the position of its levels.
 
 When several variables share a source, one column is returned and a message
-lists the others. Its values come from the variable that the others can read
-best, whatever the order of the worksheet. A warning names any variable that
-cannot read some of the values.
+lists the others. Its values come from the variable that covers the most of the
+codes that they all list, whatever the order of the worksheet. A warning names
+any variable that cannot read some of the values. Variables that have no
+values in common are an error.
 
 \strong{Fallback mode}: If variable_details = NULL, uses simple default generators
 for enabled variables (two-category categorical values, continuous values from
