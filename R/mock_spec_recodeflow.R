@@ -668,9 +668,15 @@
 #' those that cannot be generated, with variables that share a problem on one
 #' line. The error has class `mockdata_problems`. Its
 #' `problems` element is a data frame with one row per problem and the columns
-#' `level`, `where` (the variable), `problem`, `cause` and `action`. Checks that
-#' compare variables, such as whether an `anchor` exists, run once every
-#' variable is valid on its own.
+#' `level`, `where` (the variable), `problem`, `cause` and `action`.
+#'
+#' The list covers what can be checked from the worksheets, one variable at a
+#' time: variable types, ranges, categories, missing codes, proportions,
+#' distributions, garbage settings and whether a formula can be read. Two kinds
+#' of problem are found later. Checks that compare variables, such as whether an
+#' `anchor` exists, run once every variable is valid on its own. Problems that
+#' appear only while data are drawn, such as a formula that fails, stop at the
+#' first.
 #'
 #' CSV path inputs are read with `stringsAsFactors = FALSE`,
 #' `check.names = FALSE`, and `na.strings = c("", "NA")` so path-based inputs

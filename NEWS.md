@@ -12,6 +12,9 @@
   before stopping. One error lists all the variables that cannot be generated,
   with the reason for each. They used to stop at the first. The error has class
   `mockdata_problems` and carries the list as a data frame. (#72)
+- Garbage settings are checked before any data are generated: the proportion,
+  whether the range can be read, and whether it suits the variable. Direct
+  `mock_spec()` calls are checked too. (#72)
 
 ## Bug fixes
 
