@@ -119,6 +119,8 @@
 # and continuous variables, and both generators, follow the same rule. A
 # variable with any proportion of its own is left as it is. Only the rows of the
 # requested database count. Garbage and "else" rows are not part of the sample.
+# The column missingShareTotal keeps the whole share, because dividing it among
+# the codes and rounding each one can lose or add people.
 .fill_missing_share <- function(details, databaseStart, missing_share) {
   if (is.null(missing_share) || is.null(details) || nrow(details) == 0 ||
       !all(c("variable", "recStart", "recEnd") %in% names(details))) {
@@ -137,12 +139,14 @@
   sampled <- in_database & !is.na(start) & !start %in% c("", "else") &
     !grepl("^garbage_", start, ignore.case = TRUE)
   is_missing <- grepl("^NA::", details$recEnd)
+  details$missingShareTotal <- NA_real_
 
   for (rows in split(which(sampled), details$variable[sampled])) {
     missing_rows <- rows[is_missing[rows]]
     valid_rows <- setdiff(rows, missing_rows)
     given <- !vapply(details$proportion[rows], .is_blank, logical(1))
     if (any(given) || length(missing_rows) == 0 || length(valid_rows) == 0) next
+    details$missingShareTotal[rows] <- missing_share
     details$proportion[missing_rows] <- missing_share / length(missing_rows)
     details$proportion[valid_rows] <- (1 - missing_share) / length(valid_rows)
   }
@@ -899,6 +903,8 @@ mock_spec_from_recodeflow <- function(variables,
       {
         details <- .filter_recodeflow_details(variable_details, var_row$variable[1], databaseStart)
         spec_variable <- .recodeflow_to_spec_variable(var_row, details, databaseStart)
+        share <- if (is.null(details)) NULL else unique(stats::na.omit(details[["missingShareTotal"]]))
+        if (length(share) == 1) spec_variable$missing_total <- share
         invalid <- .validate_mock_spec_variable(spec_variable)
         if (length(invalid) > 0) {
           problems[[i]] <<- .validation_problems(invalid, name)

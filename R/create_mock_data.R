@@ -290,6 +290,8 @@
 #' same for every type of variable. With the default, `NULL`, every row of a
 #' categorical variable has the same weight, so missing codes can be half of the
 #' values, and a continuous variable has no missing codes.
+#' The number of people with a missing code is rounded once for each variable and
+#' then divided among its codes, so a small sample may not have every code.
 #'
 #' In the v0.4 path, baseline generation and post-processing draw from distinct,
 #' independent sub-streams derived from a single `seed`; output is reproducible

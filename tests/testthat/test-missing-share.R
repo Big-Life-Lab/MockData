@@ -80,3 +80,51 @@ test_that("the run file records missing_share", {
   create_mock_data("cycle1", sheets$variables, sheets$details, n = 5, seed = 1, missing_share = 0.02, log_file = path)
   expect_true(any(grepl("^Missing-share: 0.02$", readLines(path))))
 })
+
+missing_counts <- function(n, missing_share, sheets = share_sheets(), ...) {
+  mock <- create_mock_data("cycle1", sheets$variables, sheets$details, n = n, seed = 1, missing_share = missing_share, ...)
+  c(sex = sum(mock$sex %in% 6:9), age = sum(mock$age >= 996))
+}
+
+test_that("the share is met as closely as whole people allow, whatever the number of codes", {
+  for (n in c(1, 10, 37, 100)) {
+    for (share in c(0, 0.02, 0.05, 0.33, 0.95)) {
+      expect_equal(missing_counts(n, share), c(sex = round(n * share), age = round(n * share)))
+    }
+  }
+})
+
+test_that("a variable with only a range of missing codes gets its share", {
+  sheets <- share_sheets()
+  sheets$details <- sheets$details[!sheets$details$recStart %in% c("6", "996"), ]
+  sheets$details$recStart[sheets$details$recStart == "[997,999]"] <- "[996,999]"
+  expect_equal(missing_counts(100, 0.02, sheets), c(sex = 2, age = 2))
+  # Enough people for every code to appear, in nearly equal numbers.
+  mock <- create_mock_data("cycle1", sheets$variables, sheets$details, n = 1000, seed = 1, missing_share = 0.05)
+  expect_equal(as.vector(table(factor(mock$age[mock$age >= 996], 996:999))), c(13, 13, 12, 12))
+})
+
+test_that("a specification built from the worksheets meets the share in both generators", {
+  sheets <- share_sheets()
+  spec <- mock_spec_from_recodeflow(sheets$variables, sheets$details, "cycle1", missing_share = 0.95)
+  out <- postprocess_mock_data(generate_mock_data_native(spec, 10, seed = 1), spec, seed = 1)
+  expect_equal(sum(out$age >= 996), round(9.5))
+  skip_if_not_installed("simstudy")
+  out <- postprocess_mock_data(generate_mock_data_simstudy(spec, 10, seed = 1), spec, seed = 1)
+  expect_equal(sum(out$age >= 996), round(9.5))
+})
+
+test_that("proportions in the worksheet are still counted one code at a time", {
+  sheets <- share_sheets(c(0.45, 0.45, 0.05, 0.05, NA, 0.98, 0.01, 0.01, NA))
+  # [7,9] has a third of 0.05 for each code: 1.67 people of 100, which rounds to 2.
+  expect_equal(missing_counts(100, NULL, sheets), c(sex = 5 + 3 * 2, age = 1))
+  expect_equal(missing_counts(100, 0.5, sheets), missing_counts(100, NULL, sheets))
+})
+
+test_that("shares changed in the specification afterwards are used", {
+  sheets <- share_sheets()
+  spec <- mock_spec_from_recodeflow(sheets$variables, sheets$details, "cycle1", missing_share = 0.4)
+  spec$variables$age$missing_proportions[] <- 0.05
+  out <- postprocess_mock_data(generate_mock_data_native(spec, 100, seed = 1), spec, seed = 1)
+  expect_equal(sum(out$age >= 996), 5 * length(spec$variables$age$missing_codes))
+})

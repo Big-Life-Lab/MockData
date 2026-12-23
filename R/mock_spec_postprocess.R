@@ -202,6 +202,31 @@
 }
 
 #' @noRd
+# How many of `n` rows get each missing code. Each code's share is rounded on its
+# own, unless the variable has one share for all of its codes (`missing_total`,
+# from missing_share). Then the total is rounded once and divided: every code gets
+# the whole part of its share, and the rows left over go to the largest remainders,
+# in the order of the codes if remainders are equal.
+.missing_counts <- function(n, variable) {
+  weights <- variable$missing_proportions
+  # The total no longer applies if the shares were changed after it was set.
+  if (is.null(variable$missing_total) ||
+      abs(sum(weights) - variable$missing_total) > .mock_spec_probability_tolerance) {
+    return(round(n * weights))
+  }
+  total <- round(n * variable$missing_total)
+  if (total == 0 || sum(weights) == 0) {
+    return(rep(0, length(weights)))
+  }
+  # Rounding removes the error in sums such as 0.1 + 0.2, which would break ties.
+  exact <- round(total * weights / sum(weights), 9)
+  counts <- floor(exact)
+  extra <- utils::head(order(counts - exact), total - sum(counts))
+  counts[extra] <- counts[extra] + 1
+  counts
+}
+
+#' @noRd
 .postprocess_missing <- function(values, variable, diagnostics) {
   if (length(variable$missing_codes) == 0) {
     return(list(values = values, diagnostics = diagnostics))
@@ -221,9 +246,9 @@
   assigned <- integer(0)
   assigned_codes <- character(0)
 
+  counts <- .missing_counts(length(values), variable)
   for (i in seq_along(variable$missing_codes)) {
-    proportion <- variable$missing_proportions[[i]]
-    n_assign <- round(length(values) * proportion)
+    n_assign <- counts[[i]]
     if (n_assign == 0) {
       next
     }
