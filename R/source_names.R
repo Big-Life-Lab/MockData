@@ -257,12 +257,13 @@
   }, character(1), USE.NAMES = FALSE)
 
   if (anyNA(source)) {
-    stop(
-      "variableStart names no source variable for: ",
-      paste(harmonized[is.na(source)], collapse = ", "),
-      ". Add '", database, "::<name>' or a default '[<name>]' to variableStart, ",
-      "or remove '", database, "' from databaseStart.",
-      call. = FALSE
+    .stop_problem(
+      "source_name_missing", harmonized[is.na(source)],
+      "has no source variable in variableStart.",
+      action = paste0(
+        "Add '", database, "::<name>' or a default '[<name>]' to variableStart, ",
+        "or remove '", database, "' from databaseStart."
+      )
     )
   }
   source[source == ""] <- harmonized[source == ""]
@@ -279,46 +280,52 @@
     pairs <- paste0(
       shared, " (", chosen, " and ", vapply(apart, paste, character(1), collapse = ", "), ")"
     )[lengths(apart) > 0]
-    stop(
+    .stop_problem("source_values_conflict", NA_character_, paste0(
       "Some variables share a source variable, so one column must serve them all: ",
       paste(pairs, collapse = "; "),
-      ". These have no values in common. Correct their recStart or variableStart entries.",
-      call. = FALSE
-    )
+      ". These have no values in common. Correct their recStart or variableStart entries."
+    ))
   }
   if (length(shared) > 0) {
     others <- vapply(shared, function(name) {
       paste(harmonized[dropped & source == name], collapse = ", ")
     }, character(1))
-    message(
-      "Some variables share a source variable, so one column is returned for each source: ",
-      paste0(shared, " (from ", chosen, "; also the source of ", others, ")", collapse = "; ")
+    .inform_problem(
+      "source_shared", harmonized[dropped],
+      "shares its source variable with another variable, so it has no column of its own.",
+      paste0(
+        "Some variables share a source variable, so one column is returned for each source: ",
+        paste0(shared, " (from ", chosen, "; also the source of ", others, ")", collapse = "; ")
+      )
     )
   }
-  for (i in which(lengths(lapply(choices, `[[`, "unread")) > 0)) {
+  for (i in seq_along(choices)) {
     unread <- choices[[i]]$unread
-    warning(
-      "Source '", shared[i], "' has values from '", chosen[i], "' that other variables ",
-      "cannot read: ",
-      paste0("'", names(unread), "' (for example ",
-             vapply(unread, function(values) paste(head(values, 3), collapse = ", "), character(1)),
-             "; ", vapply(names(unread), .unread_outcome, character(1), variable_details, database),
-             ")", collapse = "; "),
-      ".",
-      call. = FALSE
-    )
+    for (variable in names(unread)) {
+      .warn_problem(
+        "source_values_unread", variable,
+        paste0(
+          "cannot read some values of its source '", shared[i], "', which come from '",
+          chosen[i], "'; ", .unread_outcome(variable, variable_details, database), "."
+        ),
+        cause = paste0("They include ", paste(head(unread[[variable]], 3), collapse = ", "), ".")
+      )
+    }
   }
 
-  for (i in which(lengths(lapply(choices, `[[`, "unreached")) > 0)) {
+  for (i in seq_along(choices)) {
     unreached <- choices[[i]]$unreached
-    warning(
-      "Source '", shared[i], "' comes from '", chosen[i], "', so it never holds some values ",
-      "that the worksheet lists: ",
-      paste0("'", names(unreached), "' (", vapply(unreached, paste, character(1), collapse = ", "), ")",
-             collapse = "; "),
-      ". Check that these definitions belong to the same survey cycle.",
-      call. = FALSE
-    )
+    for (variable in names(unreached)) {
+      .warn_problem(
+        "source_rows_unreached", variable,
+        paste0("lists values that its source '", shared[i], "' never holds."),
+        cause = paste0(
+          "They are ", paste(unreached[[variable]], collapse = ", "),
+          ". The source comes from '", chosen[i], "'."
+        ),
+        action = "Check that these definitions belong to the same survey cycle."
+      )
+    }
   }
 
   diagnostics <- attr(data, "mockdata_diagnostics", exact = TRUE)

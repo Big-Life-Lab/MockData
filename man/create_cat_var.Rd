@@ -151,6 +151,7 @@ Other generators:
 \code{\link{create_date_var}()},
 \code{\link{create_mock_data}()},
 \code{\link{create_survival_dates}()},
-\code{\link{create_wide_survival_data}()}
+\code{\link{create_wide_survival_data}()},
+\code{\link{mock_data_problems}()}
 }
 \concept{generators}

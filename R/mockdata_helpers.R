@@ -172,8 +172,14 @@ extract_proportions <- function(details_subset, variable_name = "variable") {
     tolerance <- 0.001
 
     if (abs(prop_sum - 1.0) > tolerance) {
-      warning("Proportions for variable '", variable_name, "' sum to ",
-              round(prop_sum, 4), " (expected 1.0). Auto-normalizing.")
+      .warn_problem(
+        "proportions_adjusted", variable_name,
+        paste0(
+          "has proportions that sum to ", round(prop_sum, 4),
+          " (expected 1.0). Auto-normalizing."
+        ),
+        action = "Check the proportion column."
+      )
       norm_factor <- 1.0 / prop_sum
       pop_proportions <- pop_proportions * norm_factor
     }

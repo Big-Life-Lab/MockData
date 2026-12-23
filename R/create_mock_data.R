@@ -100,7 +100,11 @@
                                   variable_details,
                                   n,
                                   seed,
-                                  verbose = FALSE) {
+                                  verbose = FALSE,
+                                  skip = FALSE) {
+  # Returns a list: `data`, or NULL if the legacy generator is needed, and
+  # `skipped`, the records of the variables left out. The caller must then leave
+  # them out of the legacy run too, and report them.
   if (!is.null(databaseStart) &&
       !"databaseStart" %in% names(variables) &&
       "databaseStart" %in% names(variable_details)) {
@@ -111,7 +115,7 @@
         "create_* dispatch."
       )
     }
-    return(NULL)
+    return(list(data = NULL, skipped = NULL))
   }
 
   # Survival dates are generated only by the v0.4 pipeline (ADR
@@ -139,7 +143,8 @@
       variables,
       variable_details,
       databaseStart = .create_mock_data_v04_database_filter(variables, databaseStart),
-      advice = advice
+      advice = advice,
+      skip = skip
     ),
     error = function(e) {
       # This error already carries the advice. Two tryCatch() handlers would
@@ -151,6 +156,7 @@
     }
   )
 
+  skipped <- attr(spec, "skipped", exact = TRUE)
   unsupported <- .create_mock_data_v04_unsupported_variables(spec)
   if (length(unsupported) > 0) {
     if (isTRUE(verbose)) {
@@ -160,7 +166,11 @@
         paste(unsupported, collapse = ", ")
       )
     }
-    return(NULL)
+    return(list(data = NULL, skipped = skipped))
+  }
+
+  if (!is.null(skipped)) {
+    .warn_skipped(skipped$problems, skipped$total)
   }
 
   if (isTRUE(verbose)) {
@@ -176,7 +186,7 @@
   # four stages pass the same seed and select their own stage internally.
   # Survival precedes formulas so a mockFormula can use survival dates
   # (ADR v05-survival-dates D6).
-  postprocess_mock_data(staged, spec, seed = seed)
+  list(data = postprocess_mock_data(staged, spec, seed = seed), skipped = skipped)
 }
 
 #' Create mock data from configuration files
@@ -220,11 +230,19 @@
 #' @param column_names Character. `"harmonized"` (default) names each column
 #'   after its `variable`. `"source"` uses the name in `variableStart`, which is
 #'   the name `recodeflow::rec_with_table()` looks for. See Details.
+#' @param on_problem Character. What to do when a variable cannot be generated.
+#'   `"stop"` (default) tries every variable, then stops with one error that
+#'   lists them all. `"skip"` returns the other variables, with one warning that
+#'   names each skipped variable. With `validate = FALSE`, variables are always
+#'   skipped.
+#' @param log_file Character or `NULL` (default). Path of a run file to write.
+#'   See Details.
 #'
 #' @return Data frame with n rows and one column per enabled variable (fewer
 #'   when `column_names = "source"` and variables share a source). When the
 #'   v0.4 `mock_spec` path is used, the result also carries a
-#'   `mockdata_diagnostics` attribute from [postprocess_mock_data()]. Legacy
+#'   `mockdata_diagnostics` attribute from [postprocess_mock_data()]. Problems
+#'   are listed by [mock_data_problems()]. Legacy
 #'   fallback paths return plain data frames without that attribute.
 #'
 #' @details
@@ -244,9 +262,23 @@
 #' is selected for metadata that sets `anchor`, `create_mock_data()` stops and
 #' names the survival variables.
 #'
-#' If any variable cannot be generated, one error lists them all, with the
-#' reason for each. The list is also available as a data frame; see the Details
-#' of [mock_spec_from_recodeflow()].
+#' **Problems**: Warnings are given once, at the end, and variables with the same
+#' problem share a line. [mock_data_problems()] lists every problem as a data
+#' frame, from the returned data or from the error, including any that came
+#' before the error. With `on_problem = "skip"`, a
+#' variable that needs a skipped variable, such as a formula that uses it, is
+#' skipped too. If no variable is left, the function stops. With
+#' `validate = FALSE` it returns a data frame without columns instead.
+#'
+#' **Run file**: With `log_file`, the function writes a text file that records the
+#' settings, the seed, the MockData and R versions, a checksum of each worksheet,
+#' and each problem. It is written even if the run stops. An earlier run file at
+#' the same path is replaced, but any other file is an error. The file holds no
+#' generated data. It may quote worksheet cells, such as a formula, and it gives
+#' the names of worksheet files without their folders, so review it before you
+#' share it. Read it with
+#' `read.dcf(log_file, all = TRUE)`: the first row describes the run, and each
+#' later row is one problem.
 #'
 #' In the v0.4 path, baseline generation and post-processing draw from distinct,
 #' independent sub-streams derived from a single `seed`; output is reproducible
@@ -335,7 +367,8 @@
 #' @family generators
 #' @family mock generation APIs
 #' @seealso [mock_spec_from_recodeflow()], [generate_mock_data_native()],
-#'   [postprocess_mock_data()], [generate_mock_data_simstudy()], [mock_spec()]
+#'   [postprocess_mock_data()], [generate_mock_data_simstudy()], [mock_spec()],
+#'   [mock_data_problems()]
 #' @export
 create_mock_data <- function(databaseStart,
                              variables,
@@ -344,12 +377,18 @@ create_mock_data <- function(databaseStart,
                              seed = NULL,
                              validate = TRUE,
                              verbose = FALSE,
-                             column_names = c("harmonized", "source")) {
+                             column_names = c("harmonized", "source"),
+                             on_problem = c("stop", "skip"),
+                             log_file = NULL) {
 
   if (!is.character(column_names) || !all(column_names %in% c("harmonized", "source"))) {
     stop("column_names must be \"harmonized\" or \"source\".", call. = FALSE)
   }
   column_names <- column_names[1]
+  if (!is.character(on_problem) || !all(on_problem %in% c("stop", "skip"))) {
+    stop("on_problem must be \"stop\" or \"skip\".", call. = FALSE)
+  }
+  on_problem <- on_problem[1]
 
   if (missing(databaseStart)) {
     stop(
@@ -358,6 +397,38 @@ create_mock_data <- function(databaseStart,
       call. = FALSE
     )
   }
+  .check_log_file(log_file)
+
+  finish <- function(status, problems, data) NULL
+  if (!is.null(log_file)) {
+    run <- list(
+      Started = .utc_time(),
+      Database = .log_database(databaseStart),
+      Rows = .log_number(n),
+      Seed = if (is.null(seed)) "none" else .log_number(seed),
+      Validate = isTRUE(validate),
+      `Column-names` = column_names,
+      `On-problem` = on_problem
+    )
+    worksheets <- list(variables = variables, variable_details = variable_details)
+    finish <- function(status, problems, data) {
+      .try_run_file(log_file, run, worksheets, status, problems, data)
+    }
+  }
+
+  .with_problem_log(
+    .generate_mock_data(
+      databaseStart, variables, variable_details, n, seed, validate, verbose,
+      column_names, on_problem
+    ),
+    finish
+  )
+}
+
+#' @noRd
+# The work of create_mock_data(), once its settings are checked.
+.generate_mock_data <- function(databaseStart, variables, variable_details, n,
+                                seed, validate, verbose, column_names, on_problem) {
 
   # ========== LOAD METADATA ==========
 
@@ -392,6 +463,7 @@ create_mock_data <- function(databaseStart,
 
   # ========== v0.4 PIPELINE PATH ==========
 
+  earlier <- NULL
   if (!isTRUE(validate)) {
     if (verbose) {
       message("validate = FALSE requested; using legacy create_* dispatch.")
@@ -407,16 +479,23 @@ create_mock_data <- function(databaseStart,
       variable_details = variable_details,
       n = n,
       seed = seed,
-      verbose = verbose
+      verbose = verbose,
+      skip = on_problem == "skip"
     )
 
-    if (!is.null(v04_result)) {
-      return(name_columns(v04_result))
+    if (!is.null(v04_result$data)) {
+      return(name_columns(v04_result$data))
     }
+    earlier <- v04_result$skipped
+    variables <- variables[!variables$variable %in% earlier$problems$where, , drop = FALSE]
 
-    message(
-      "Falling back to the legacy generator for an unsupported v0.4 feature; ",
-      "for a given seed this produces different values than the v0.4 pipeline."
+    .inform_problem(
+      "legacy_generator", NA_character_,
+      "The legacy generator was used because a variable needs a feature the v0.4 pipeline does not support.",
+      paste0(
+        "Falling back to the legacy generator for an unsupported v0.4 feature; ",
+        "for a given seed this produces different values than the v0.4 pipeline."
+      )
     )
   }
 
@@ -465,10 +544,13 @@ create_mock_data <- function(databaseStart,
     derived_vars <- identify_derived_vars(enabled_vars, database_details)
 
     if (length(derived_vars) > 0) {
-      if (verbose) {
-        message("Excluding ", length(derived_vars), " derived variable(s): ",
-                paste(derived_vars, collapse = ", "))
-      }
+      .inform_problem(
+        "derived_left_out", derived_vars,
+        "is derived, so it was left out for recodeflow to calculate.",
+        paste0("Excluding ", length(derived_vars), " derived variable(s): ",
+               paste(derived_vars, collapse = ", ")),
+        show = verbose
+      )
 
       # Filter out derived variables
       enabled_vars <- enabled_vars[!enabled_vars$variable %in% derived_vars, ]
@@ -520,6 +602,14 @@ create_mock_data <- function(databaseStart,
   df_mock <- data.frame(row.names = seq_len(n))
   skipped_vars <- character(0)
 
+  # Failures are listed together after every variable has been tried. With
+  # validate = FALSE they give a warning and never stop the run.
+  failures <- earlier$problems
+  fail <- function(variable, text, id) {
+    skipped_vars <<- c(skipped_vars, variable)
+    failures <<- rbind(failures, .record_problems(.as_problem(simpleError(text), variable, id)))
+  }
+
   # rType → generator dispatch map. Keys double as the supported-rTypes list.
   generator_map <- list(
     factor    = create_cat_var,
@@ -542,15 +632,10 @@ create_mock_data <- function(databaseStart,
     if ("rType" %in% names(var_row) && !is.na(var_row$rType) && var_row$rType != "") {
       var_type <- tolower(var_row$rType)
     } else {
-      msg <- paste0(
+      fail(var_name, paste0(
         "Variable '", var_name, "' is missing rType column. ",
         "All metadata must use v0.2 schema with rType column."
-      )
-      if (validate) {
-        stop(msg, call. = FALSE)
-      }
-      warning(msg)
-      skipped_vars <- c(skipped_vars, var_name)
+      ), "type_unsupported")
       next
     }
 
@@ -560,18 +645,11 @@ create_mock_data <- function(databaseStart,
     }
 
     if (!var_type %in% names(generator_map)) {
-      msg <- paste0(
-        "Unknown variable type '", var_type, "' for variable: ", var_name,
-        "\n  Supported rType values: ",
-        paste(names(generator_map), collapse = ", ")
-      )
-
-      if (validate) {
-        stop(msg, call. = FALSE)
-      }
-
-      warning(msg)
-      skipped_vars <- c(skipped_vars, var_name)
+      fail(var_name, paste0(
+        "Unknown variable type '", var_type, "' for variable '", var_name,
+        "'. Supported rType values: ",
+        paste(names(generator_map), collapse = ", "), "."
+      ), "type_unsupported")
       var_data <- NULL
     } else {
       # Dispatch to type-specific generator
@@ -587,12 +665,11 @@ create_mock_data <- function(databaseStart,
           seed = NULL  # Global seed already set
         )
       }, error = function(e) {
-        msg <- paste0("Error generating variable ", var_name, ": ", e$message)
-        if (validate) {
-          stop(msg, call. = FALSE)
-        }
-        warning(msg)
-        skipped_vars <<- c(skipped_vars, var_name)
+        fail(
+          var_name,
+          paste0("Error generating variable '", var_name, "': ", conditionMessage(e)),
+          if (inherits(e, "mockdata_problem")) e$problem$id else "other"
+        )
         NULL
       })
     }
@@ -612,6 +689,14 @@ create_mock_data <- function(databaseStart,
     }
   }
   })
+
+  if (!is.null(failures)) {
+    total <- earlier$total %||% nrow(enabled_vars)
+    if (isTRUE(validate) && (on_problem == "stop" || ncol(df_mock) == 0L)) {
+      .stop_for_problems(failures, total = total)
+    }
+    .warn_skipped(failures, total = total)
+  }
 
   # An empty result is legitimate when every enabled variable was explicitly
   # tracked as skipped (e.g. validate = FALSE + an unsupported rType, warned

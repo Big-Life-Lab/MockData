@@ -71,7 +71,7 @@ test_that("the error carries the problems as a data frame", {
   )
 
   expect_s3_class(err, "mockdata_problems")
-  expect_named(err$problems, c("level", "where", "problem", "cause", "action"))
+  expect_named(err$problems, c("level", "id", "where", "problem", "cause", "action"))
   expect_equal(err$problems$where, c("years_a", "years_b"))
   expect_equal(err$problems$level, c("error", "error"))
 })

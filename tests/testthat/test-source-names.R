@@ -84,7 +84,7 @@ test_that("the details sheet wins, because rec_with_table() reads it", {
 test_that("a variable with no source for the database stops, and all are named", {
   md <- source_metadata()
   md$variables$variableStart[1:2] <- c("cycle2::SMKC_1", "cycle2::WGT")
-  expect_error(generate_source(md), "smoker, weight.*cycle1")
+  expect_error(generate_source(md), "'smoker', 'weight'.*cycle1")
   md$variables$variableStart <- NULL
   expect_error(generate_source(md), "variableStart")
 })
@@ -172,7 +172,7 @@ test_that("a continuous variable defined on category codes does not replace the 
   # A survey file holds every documented code, even those that `years` cannot read.
   md <- shared_metadata(years = "1", group = c("1", "2", "3"))
   md$variables <- md$variables[2:1, ]
-  expect_warning(data <- suppressMessages(generate_source(md)), "'years' \\(for example 2, 3")
+  expect_warning(data <- suppressMessages(generate_source(md)), "'years'.*2, 3")
   expect_setequal(setdiff(unique(data$AGE_FIRST), 997:999), 1:3)
 })
 
@@ -229,7 +229,7 @@ test_that("worksheet rows that the source column cannot reach give a warning", {
   md$details <- rbind(md$details, transform(md$details[5, ], recStart = "7", recEnd = "4"))
   expect_warning(
     data <- suppressMessages(generate_source(md, n = 500)),
-    "AGE_FIRST.*never holds.*'years' \\(7\\)"
+    "'years' lists values that its source 'AGE_FIRST' never holds.*They are 7"
   )
   expect_false(7 %in% data$AGE_FIRST)
 })

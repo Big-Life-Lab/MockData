@@ -19,15 +19,18 @@ Yulric left the points below for a later specification, and they are not in the 
 
 ## The shared record
 
-Each problem is one row with five columns.
+Each problem is one row with six columns.
 
 | Column | Example |
 |---|---|
 | `level` | `error` |
+| `id` | `range_unreadable` |
 | `where` | `years_a` |
 | `problem` | has no parseable continuous range in recStart. |
 | `cause` | recStart is 'copy'. |
 | `action` | Add a row with the range of valid values, such as [0,100]. |
+
+**A fixed identifier.** `id` names the kind of problem and does not change when a message is reworded, so code can count or select problems by it. Problems without an identifier of their own are given `other`. The help page of `mock_data_problems()` lists them all.
 
 The prototype uses three of Doug's six levels: `error`, `warning` and `info`. recodeflow would add columns for the database and the number of rows affected.
 
@@ -47,13 +50,14 @@ Pull request 50 left this open. In the prototype, MockData checks every variable
 
 ## Next steps
 
-1. Use the record for MockData warnings, and add the choice to skip.
-2. Add an optional run file with package versions, the seed and worksheet checksums.
-3. Review the prototype, then use it in `rec_with_table()`, with counts by problem and an end-of-run summary.
-4. Use it in cchsflow version 4, for derived functions.
+The MockData prototype also groups warnings at the end of the run, lets the user skip failed variables (`on_problem = "skip"`), and lists the records with `mock_data_problems()`. An optional run file (`log_file`) records the settings, seed, package versions, worksheet checksums and problems.
+
+1. Review the prototype.
+2. Use it in `rec_with_table()`, with counts by problem and rows affected.
+3. Use it in cchsflow version 4, for derived functions.
 
 ## Questions for recodeflow
 
-1. Does the prototype suit `rec_with_table()`, in particular the five columns and stopping once?
-2. Should `variable_details` gain `log_type` and `log_message` columns, as Doug suggested in pull request 50? We suggest waiting until step 3.
+1. Does the prototype suit `rec_with_table()`, in particular the six columns and stopping once?
+2. Should `variable_details` gain `log_type` and `log_message` columns, as Doug suggested in pull request 50? We suggest waiting until step 2.
 3. recodeflow could use rlang for this, while MockData stays with base R. Is that acceptable if the record is the same?
