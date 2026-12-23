@@ -9,7 +9,8 @@ generate_survival_dates(data, spec, seed = NULL)
 \arguments{
 \item{data}{Data frame of generated baseline values (from
 \code{\link[=generate_mock_data_native]{generate_mock_data_native()}} or \code{\link[=generate_mock_data_simstudy]{generate_mock_data_simstudy()}}),
-containing each anchor column as class \code{Date}.}
+containing each anchor column as class \code{Date}, and any column that a
+variable names in \code{risk} or \code{rate_ratio}.}
 
 \item{spec}{A \code{mock_spec}. Strict-validated at entry.}
 
@@ -22,12 +23,12 @@ Returns \code{data} unchanged if the spec has no survival variables.
 }
 \description{
 Computes each \code{type = "survival"} variable in \code{spec} from its anchor column
-in \code{data}: \code{floor(n * event_prop)} rows receive a date a follow-up time
-after the anchor (whole days, within \verb{[followup_min, followup_max]}), and
-the rest are \code{NA}. Variables are processed in dependency order; each is
-drawn and then has its rules applied: a date earlier than its anchor
-becomes \code{NA}, and, if \code{censored_by} is set, a date later than the censoring
-date becomes \code{NA}. Draws use the isolated \code{survival} sub-stream of the seed
+in \code{data}. Dates come either from a window or from a risk for each person; see
+\code{\link[=mock_spec_survival]{mock_spec_survival()}}. Times are in whole days, rounded down. Variables are
+processed in dependency order; each is drawn and then has its rules applied: a
+date earlier than its anchor becomes \code{NA}, a date after \code{end_date} becomes
+\code{NA}, and, if \code{censored_by} is set, a date later than the censoring date
+becomes \code{NA}. Draws use the isolated \code{survival} sub-stream of the seed
 contract.
 }
 \details{
@@ -50,6 +51,7 @@ generate_survival_dates(baseline, spec, seed = 1)
 
 Other mock generation APIs: 
 \code{\link{create_mock_data}()},
+\code{\link{draw_within_group}()},
 \code{\link{generate_mock_data_native}()},
 \code{\link{generate_mock_data_simstudy}()},
 \code{\link{postprocess_mock_data}()}

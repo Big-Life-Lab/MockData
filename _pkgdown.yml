@@ -41,6 +41,7 @@ reference:
   - generate_mock_data_native
   - generate_mock_data_simstudy
   - generate_survival_dates
+  - draw_within_group
   - evaluate_mock_formulas
   - postprocess_mock_data
 

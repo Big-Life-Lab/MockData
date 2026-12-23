@@ -7,9 +7,9 @@
 mock_spec_survival(
   name,
   anchor,
-  followup_min,
-  followup_max,
-  event_prop,
+  followup_min = NULL,
+  followup_max = NULL,
+  event_prop = NULL,
   distribution = "uniform",
   censored_by = NULL,
   shape = NULL,
@@ -19,7 +19,11 @@ mock_spec_survival(
   missing_proportions = numeric(0),
   garbage_rules = list(),
   provenance = "direct",
-  model_hint = "native-postprocess"
+  model_hint = "native-postprocess",
+  risk = NULL,
+  risk_period = NULL,
+  rate_ratio = NULL,
+  end_date = NULL
 )
 }
 \arguments{
@@ -27,12 +31,14 @@ mock_spec_survival(
 
 \item{anchor}{Name of the date variable this date is generated relative to.}
 
-\item{followup_min, followup_max}{Follow-up window in days after the anchor.}
+\item{followup_min, followup_max}{Follow-up window in days after the anchor.
+Not used with \code{risk}.}
 
-\item{event_prop}{Share of rows that receive an event, in \verb{[0, 1]}.}
+\item{event_prop}{Share of rows that receive an event, in \verb{[0, 1]}. Not used
+with \code{risk}.}
 
-\item{distribution}{Follow-up time distribution: \code{"uniform"},
-\code{"exponential"}, or \code{"gompertz"}.}
+\item{distribution}{Distribution of follow-up time within a window:
+\code{"uniform"}, \code{"exponential"}, or \code{"gompertz"}. Not used with \code{risk}.}
 
 \item{censored_by}{Optional name of a competing survival variable with the
 same anchor. Where that date is earlier than this one, this one becomes
@@ -46,17 +52,41 @@ supported for survival dates.}
 
 \item{missing_codes, missing_proportions, garbage_rules, provenance, model_hint}{As for other variable specifications; applied by post-processing after
 the survival rules.}
+
+\item{risk}{Optional name of a column in the data passed to
+\code{\link[=generate_survival_dates]{generate_survival_dates()}}. It holds each person's risk of the event within
+\code{risk_period}, from 0 up to but not including 1.}
+
+\item{risk_period}{Length of the period that \code{risk} refers to, in days.}
+
+\item{rate_ratio}{Optional name of a column of positive numbers that multiply
+each person's rate. Use it to plant a known error, such as 1.3 in one group
+and 1 elsewhere, and check that your calibration report finds it.}
+
+\item{end_date}{Optional \code{Date} when observation ends for everyone. Events after
+it become \code{NA}.}
 }
 \value{
 A \code{mock_spec_variable} object of type \code{"survival"}.
 }
 \description{
 \code{mock_spec_survival()} describes a date generated relative to an anchor
-(entry) date: \code{floor(n * event_prop)} rows receive a date a follow-up time
-after the anchor, drawn within \verb{[followup_min, followup_max]} days, and the
-rest are \code{NA} (censored). Survival variables are computed after baseline
-generation by \code{\link[=generate_survival_dates]{generate_survival_dates()}}, so the anchor must be another
-variable in the same \code{\link[=mock_spec]{mock_spec()}}.
+(entry) date. Survival variables are computed after baseline generation by
+\code{\link[=generate_survival_dates]{generate_survival_dates()}}, so the anchor must be another variable in the
+same \code{\link[=mock_spec]{mock_spec()}}.
+}
+\details{
+There are two ways to say who has an event and when:
+\itemize{
+\item \strong{A window.} \code{floor(n * event_prop)} rows, chosen at random, receive a date
+within \verb{[followup_min, followup_max]} days of the anchor. The rest are \code{NA}.
+No other variable is related to the event.
+\item \strong{A risk for each person.} \code{risk} names a column of the data that holds each
+person's chance of an event within \code{risk_period} days. Time to the event has
+a constant rate, \code{-log(1 - risk) / risk_period}, so events can also fall after
+the period. Use this when the risks come from a known model and you want to
+check that your code recovers it.
+}
 }
 \examples{
 spec <- mock_spec(
@@ -68,6 +98,19 @@ spec <- mock_spec(
     censored_by = "death")
 )
 validate_mock_spec(spec)
+
+# Deaths that follow a known risk
+people <- data.frame(
+  interview = as.Date("2005-06-01"),
+  risk_5y = rep(c(0.02, 0.20), each = 50)
+)
+known <- mock_spec(
+  mock_spec_date("interview", range = as.Date(c("2005-01-01", "2005-12-31"))),
+  mock_spec_survival("death", anchor = "interview",
+    risk = "risk_5y", risk_period = 5 * 365.25,
+    end_date = as.Date("2017-12-31"))
+)
+head(generate_survival_dates(people, known, seed = 1))
 
 }
 \seealso{

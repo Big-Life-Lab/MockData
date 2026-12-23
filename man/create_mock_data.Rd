@@ -216,6 +216,7 @@ Other generators:
 \code{\link{mock_data_problems}()}
 
 Other mock generation APIs: 
+\code{\link{draw_within_group}()},
 \code{\link{generate_mock_data_native}()},
 \code{\link{generate_mock_data_simstudy}()},
 \code{\link{generate_survival_dates}()},
