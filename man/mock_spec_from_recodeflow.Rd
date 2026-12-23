@@ -11,7 +11,8 @@ mock_spec_from_recodeflow(
   role = "enabled",
   exclude_derived = TRUE,
   spec_version = .mock_spec_version,
-  model_hint = "auto"
+  model_hint = "auto",
+  missing_share = NULL
 )
 }
 \arguments{
@@ -33,6 +34,11 @@ exact comma-separated \code{databaseStart} values.}
 \item{spec_version}{Character version of the specification shape.}
 
 \item{model_hint}{Backend hint for the returned specification.}
+
+\item{missing_share}{Number from 0 up to, but not including, 1, or \code{NULL}
+(default). The share of values that are missing codes, for every variable
+that lists some and has no \code{proportion} of its own. See Details of
+\code{\link[=create_mock_data]{create_mock_data()}}.}
 }
 \value{
 A validated \code{mock_spec} object.

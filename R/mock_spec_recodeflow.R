@@ -103,6 +103,53 @@
 }
 
 #' @noRd
+.check_missing_share <- function(missing_share) {
+  if (is.null(missing_share)) {
+    return(invisible())
+  }
+  if (!is.numeric(missing_share) || length(missing_share) != 1 ||
+      is.na(missing_share) || missing_share < 0 || missing_share >= 1) {
+    stop("missing_share must be one number from 0 up to, but not including, 1.", call. = FALSE)
+  }
+}
+
+#' @noRd
+# Give the missing codes of each variable one share (#71), by filling in the
+# proportion column. Every later step already obeys that column, so categorical
+# and continuous variables, and both generators, follow the same rule. A
+# variable with any proportion of its own is left as it is. Only the rows of the
+# requested database count. Garbage and "else" rows are not part of the sample.
+.fill_missing_share <- function(details, databaseStart, missing_share) {
+  if (is.null(missing_share) || is.null(details) || nrow(details) == 0 ||
+      !all(c("variable", "recStart", "recEnd") %in% names(details))) {
+    return(details)
+  }
+  if (!"proportion" %in% names(details)) {
+    details$proportion <- NA_real_
+  }
+
+  in_database <- if (is.null(databaseStart) || !"databaseStart" %in% names(details)) {
+    rep(TRUE, nrow(details))
+  } else {
+    .database_start_matches(details$databaseStart, databaseStart, allow_empty = TRUE)
+  }
+  start <- trimws(as.character(details$recStart))
+  sampled <- in_database & !is.na(start) & !start %in% c("", "else") &
+    !grepl("^garbage_", start, ignore.case = TRUE)
+  is_missing <- grepl("^NA::", details$recEnd)
+
+  for (rows in split(which(sampled), details$variable[sampled])) {
+    missing_rows <- rows[is_missing[rows]]
+    valid_rows <- setdiff(rows, missing_rows)
+    given <- !vapply(details$proportion[rows], .is_blank, logical(1))
+    if (any(given) || length(missing_rows) == 0 || length(valid_rows) == 0) next
+    details$proportion[missing_rows] <- missing_share / length(missing_rows)
+    details$proportion[valid_rows] <- (1 - missing_share) / length(valid_rows)
+  }
+  details
+}
+
+#' @noRd
 .filter_recodeflow_details <- function(variable_details, variable, databaseStart) {
   if (is.null(variable_details)) {
     return(NULL)
@@ -719,6 +766,10 @@
 #'   `DerivedVar::` or `Func::` rows in `variable_details`.
 #' @param spec_version Character version of the specification shape.
 #' @param model_hint Backend hint for the returned specification.
+#' @param missing_share Number from 0 up to, but not including, 1, or `NULL`
+#'   (default). The share of values that are missing codes, for every variable
+#'   that lists some and has no `proportion` of its own. See Details of
+#'   [create_mock_data()].
 #'
 #' @return A validated `mock_spec` object.
 #' @family mock specification APIs
@@ -755,7 +806,13 @@ mock_spec_from_recodeflow <- function(variables,
                                       role = "enabled",
                                       exclude_derived = TRUE,
                                       spec_version = .mock_spec_version,
-                                      model_hint = "auto") {
+                                      model_hint = "auto",
+                                      missing_share = NULL) {
+  .check_missing_share(missing_share)
+  if (!is.null(variable_details)) {
+    variable_details <- .read_recodeflow_table(variable_details, "variable_details")
+    variable_details <- .fill_missing_share(variable_details, databaseStart, missing_share)
+  }
   .recodeflow_spec(
     variables, variable_details, databaseStart, role, exclude_derived,
     spec_version, model_hint

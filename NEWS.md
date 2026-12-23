@@ -35,6 +35,10 @@
 - New `draw_within_group()` adds a detailed value that agrees with a group already
   in the data, such as an age within "30 to 34". Values can be equally likely or
   follow weights, which may depend on other columns. (#74)
+- `create_mock_data()` and `mock_spec_from_recodeflow()` gain `missing_share`, the
+  share of missing codes for variables without a `proportion` of their own. It
+  follows the same rule for every type of variable. The default output has not
+  changed. (#71)
 - Garbage settings are checked before any data are generated: the proportions,
   alone and together, whether the range can be read and is in order, and whether
   it holds a value that suits the variable. Direct `mock_spec()` calls are
