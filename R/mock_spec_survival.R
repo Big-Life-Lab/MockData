@@ -117,9 +117,11 @@
   if (!is_name(variable$risk)) {
     errors <- c(errors, paste0(label, " risk must be the name of one column."))
   }
-  if (!is_number(variable$risk_period) || variable$risk_period <= 0) {
+  period <- variable$risk_period
+  if (!is_number(period) || period < 1 || period != floor(period)) {
     errors <- c(errors, paste0(
-      label, " requires risk_period, the number of days that the risk covers."
+      label, " requires risk_period, the number of days that the risk covers, as a ",
+      "whole number of 1 or more. Five years is 1826 days."
     ))
   }
   if (!is.null(variable$rate_ratio) && !is_name(variable$rate_ratio)) {
@@ -282,7 +284,9 @@
 
 #' @noRd
 # Dates with a constant rate for each person, set so that the chance of an event
-# within `risk_period` days equals their risk (#73).
+# within `risk_period` days equals their risk (#73). Times are rounded down to whole
+# days, so the day of the anchor is day 0 and an event is within the period when its
+# day is below `risk_period`. This is exact only for a whole number of days.
 .draw_risk_dates <- function(variable, data) {
   anchor_dates <- data[[variable$anchor]]
   risk <- .survival_column(data, variable$risk, variable$name,

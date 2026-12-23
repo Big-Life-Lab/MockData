@@ -27,7 +27,7 @@
 - `create_mock_data()` gains `log_file`, the path of an optional run file. It
   records the settings, seed, package versions, worksheet checksums and problems.
 - `mock_spec_survival()` gains `risk`, the name of a column that holds each person's
-  risk of the event within `risk_period` days. The dates then follow a known model,
+  risk of the event within `risk_period` whole days. The dates then follow a known model,
   so you can check that your code recovers it. `rate_ratio` plants a known error in
   a group, and `end_date` ends observation for everyone. Survival dates drawn
   within a window can use `end_date` too. These settings are not yet read from
@@ -61,12 +61,12 @@
   codes would be rounded. (#69)
 - A variable that is derived in one database but not in another is now generated
   where it is not derived. It used to be excluded everywhere. (#70)
-- An R missing value can again be used as a missing code of a number, as in
-  `missing_codes = NA_real_`. The text `"NA"` is still an error.
+- An R missing value can be used as a missing code of any type, as in
+  `missing_codes = NA`. The text `"NA"` is still an error for a number.
 - Only the variables that need each other are reported as a dependency cycle, and
   separate cycles are listed separately. Variables that wait for a cycle have the
   new identifier `dependency_blocked`.
-- Unknown inputs and forbidden functions in formulas are all reported together.
+- Unknown inputs, forbidden functions and cycles in formulas are all reported together.
   They used to stop at the first.
 - Garbage values for whole numbers are now equally likely across the range. The
   two ends used to come up half as often. Seeded garbage values change.

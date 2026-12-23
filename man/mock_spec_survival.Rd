@@ -57,7 +57,8 @@ the survival rules.}
 \code{\link[=generate_survival_dates]{generate_survival_dates()}}. It holds each person's risk of the event within
 \code{risk_period}, from 0 up to but not including 1.}
 
-\item{risk_period}{Length of the period that \code{risk} refers to, in days.}
+\item{risk_period}{Length of the period that \code{risk} refers to, as a whole number
+of days. Five years is 1826 days.}
 
 \item{rate_ratio}{Optional name of a column of positive numbers that multiply
 each person's rate. Use it to plant a known error, such as 1.3 in one group
@@ -84,8 +85,9 @@ No other variable is related to the event.
 \item \strong{A risk for each person.} \code{risk} names a column of the data that holds each
 person's chance of an event within \code{risk_period} days. Time to the event has
 a constant rate, \code{-log(1 - risk) / risk_period}, so events can also fall after
-the period. Use this when the risks come from a known model and you want to
-check that your code recovers it.
+the period. The day of the anchor is day 0, so an event is within the period
+if \code{date - anchor < risk_period}. Use this when the risks come from a known
+model and you want to check that your code recovers it.
 }
 }
 \examples{
@@ -107,7 +109,7 @@ people <- data.frame(
 known <- mock_spec(
   mock_spec_date("interview", range = as.Date(c("2005-01-01", "2005-12-31"))),
   mock_spec_survival("death", anchor = "interview",
-    risk = "risk_5y", risk_period = 5 * 365.25,
+    risk = "risk_5y", risk_period = 1826,
     end_date = as.Date("2017-12-31"))
 )
 head(generate_survival_dates(people, known, seed = 1))

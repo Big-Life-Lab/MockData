@@ -76,3 +76,31 @@ test_that("separate cycles are listed separately, without the variables between 
   expect_match(cause[["a"]], "among: a, b$")
   expect_match(cause[["d"]], "among: d, e$")
 })
+
+test_that("an R missing value can be a missing code of every type", {
+  missing_rows <- function(spec) {
+    out <- postprocess_mock_data(generate_mock_data_native(mock_spec(spec), 100, seed = 1), mock_spec(spec), seed = 1)
+    out$x
+  }
+  answer <- missing_rows(mock_spec_categorical("x", levels = c("1", "0"), rtype = "logical", missing_codes = NA, missing_proportions = 0.1))
+  expect_type(answer, "logical")
+  expect_equal(sum(is.na(answer)), 10)
+  expect_true(all(c(TRUE, FALSE) %in% answer))
+  for (rtype in c("factor", "character", "integer")) {
+    x <- missing_rows(mock_spec_categorical("x", levels = c("1", "2"), rtype = rtype, missing_codes = NA, missing_proportions = 0.1))
+    expect_equal(sum(is.na(x)), 10)
+    if (rtype == "factor") expect_false(anyNA(levels(x)))
+  }
+  date <- missing_rows(mock_spec_date("x", range = as.Date(c("2005-01-01", "2005-12-31")), missing_codes = NA, missing_proportions = 0.1))
+  expect_s3_class(date, "Date")
+  expect_equal(sum(is.na(date)), 10)
+})
+
+test_that("a formula with an unknown input does not hide a cycle elsewhere", {
+  ids <- follow_up_problems(mock_spec_formula("x", "y + 1"), mock_spec_formula("y", "x + 1"), mock_spec_formula("z", "u + 1"))
+  expect_equal(ids[c("x", "y", "z")], c(x = "dependency_cycle", y = "dependency_cycle", z = "dependency_unknown"))
+  spec <- mock_spec(mock_spec_formula("x", "y + 1"), mock_spec_formula("y", "x + 1"), mock_spec_formula("z", "u + 1"), validate = FALSE)
+  errors <- paste(validate_mock_spec(spec, strict = FALSE)$errors, collapse = " ")
+  expect_match(errors, "among: x, y")
+  expect_match(errors, "'z' references unknown")
+})

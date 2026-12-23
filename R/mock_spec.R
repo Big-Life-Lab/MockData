@@ -758,8 +758,9 @@ mock_spec_formula <- function(name,
 #' - **A risk for each person.** `risk` names a column of the data that holds each
 #'   person's chance of an event within `risk_period` days. Time to the event has
 #'   a constant rate, `-log(1 - risk) / risk_period`, so events can also fall after
-#'   the period. Use this when the risks come from a known model and you want to
-#'   check that your code recovers it.
+#'   the period. The day of the anchor is day 0, so an event is within the period
+#'   if `date - anchor < risk_period`. Use this when the risks come from a known
+#'   model and you want to check that your code recovers it.
 #'
 #' @param name Variable name.
 #' @param anchor Name of the date variable this date is generated relative to.
@@ -782,7 +783,8 @@ mock_spec_formula <- function(name,
 #' @param risk Optional name of a column in the data passed to
 #'   [generate_survival_dates()]. It holds each person's risk of the event within
 #'   `risk_period`, from 0 up to but not including 1.
-#' @param risk_period Length of the period that `risk` refers to, in days.
+#' @param risk_period Length of the period that `risk` refers to, as a whole number
+#'   of days. Five years is 1826 days.
 #' @param rate_ratio Optional name of a column of positive numbers that multiply
 #'   each person's rate. Use it to plant a known error, such as 1.3 in one group
 #'   and 1 elsewhere, and check that your calibration report finds it.
@@ -812,7 +814,7 @@ mock_spec_formula <- function(name,
 #' known <- mock_spec(
 #'   mock_spec_date("interview", range = as.Date(c("2005-01-01", "2005-12-31"))),
 #'   mock_spec_survival("death", anchor = "interview",
-#'     risk = "risk_5y", risk_period = 5 * 365.25,
+#'     risk = "risk_5y", risk_period = 1826,
 #'     end_date = as.Date("2017-12-31"))
 #' )
 #' head(generate_survival_dates(people, known, seed = 1))
@@ -1357,7 +1359,8 @@ validate_mock_spec <- function(spec, n = NULL, strict = TRUE) {
         errors <- c(errors, .validate_mock_spec_variable(variable))
       }
 
-      # These two stop with a record of their own.
+      # Each of these stops with a record of its own. They run separately, so that
+      # a problem found by one does not hide a problem in another.
       ordering <- function(expr) {
         tryCatch({
           expr
@@ -1369,10 +1372,8 @@ validate_mock_spec <- function(spec, n = NULL, strict = TRUE) {
           stats::setNames(text, rep("recorded", length(text)))
         })
       }
-      errors <- c(errors, ordering({
-        .validate_formula_referents(spec)
-        .order_formula_variables(spec)
-      }))
+      errors <- c(errors, ordering(.validate_formula_referents(spec)))
+      errors <- c(errors, ordering(.order_formula_variables(spec)))
 
       errors <- c(errors, .validate_survival_referents(spec))
       errors <- c(errors, ordering(.order_survival_variables(spec)))
