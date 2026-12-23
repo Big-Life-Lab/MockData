@@ -1359,7 +1359,8 @@ validate_mock_spec <- function(spec, n = NULL, strict = TRUE) {
         errors <- c(errors, .validate_mock_spec_variable(variable))
       }
 
-      # These two stop with a record of their own.
+      # Each of these stops with a record of its own. They run separately, so that
+      # a problem found by one does not hide a problem in another.
       ordering <- function(expr) {
         tryCatch({
           expr
@@ -1371,10 +1372,8 @@ validate_mock_spec <- function(spec, n = NULL, strict = TRUE) {
           stats::setNames(text, rep("recorded", length(text)))
         })
       }
-      errors <- c(errors, ordering({
-        .validate_formula_referents(spec)
-        .order_formula_variables(spec)
-      }))
+      errors <- c(errors, ordering(.validate_formula_referents(spec)))
+      errors <- c(errors, ordering(.order_formula_variables(spec)))
 
       errors <- c(errors, .validate_survival_referents(spec))
       errors <- c(errors, ordering(.order_survival_variables(spec)))
