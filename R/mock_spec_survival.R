@@ -102,7 +102,7 @@
     if (!.is_blank(anchor)) {
       anchor_variable <- spec$variables[[anchor]]
       if (is.null(anchor_variable)) {
-        errors <- c(errors, paste0(
+        errors <- c(errors, dependency_unknown = paste0(
           label, " has anchor '", anchor, "', which is not a variable in the ",
           "spec. Enable the entry-date variable or correct the anchor."
         ))
@@ -120,7 +120,7 @@
     if (identical(censor, variable$name)) {
       errors <- c(errors, paste0(label, " cannot be censored by itself."))
     } else if (is.null(censor_variable)) {
-      errors <- c(errors, paste0(
+      errors <- c(errors, dependency_unknown = paste0(
         label, " has censored_by '", censor,
         "', which is not a variable in the spec."
       ))

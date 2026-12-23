@@ -25,12 +25,17 @@
   missing_code_rounded = "Decimal missing codes on an integer variable would be rounded.",
   number_unreadable = "A cell that should hold a number does not.",
   type_unsupported = "The variable type is missing or not supported.",
-  setting_invalid = "Another setting of the variable is not valid, such as a proportion.",
+  setting_invalid = "Another setting is not valid, such as a proportion.",
   anchor_missing = "A survival date has no `anchor`.",
   dependency_skipped = "The variable needs another variable that was skipped.",
+  dependency_unknown = "The variable needs another variable that does not exist.",
+  dependency_cycle = "Variables need each other, so none can be calculated first.",
+  formula_failed = "A formula could not be calculated.",
+  formula_warning = "R gave a warning while a formula was calculated.",
   source_name_missing = "`variableStart` does not name a source variable.",
   source_values_conflict = "Variables share a source but have no values in common.",
   source_values_unread = "A variable cannot read some values of the source it shares.",
+  source_rows_unreached = "A shared source never holds some values that the variable lists.",
   proportions_adjusted = "Proportions did not add to 1 and were adjusted.",
   formula_conflict = "The worksheet rows give different formulas.",
   distribution_unreadable = "The distribution could not be read, so uniform was used.",
@@ -210,25 +215,38 @@
 # held back and given once at the end, grouped. An error keeps its message and
 # carries every record of the run. `finish` is called with "completed" or
 # "stopped", the records, and the data (NULL if stopped). It returns NULL, or
-# the text of a warning to give.
+# the text of a warning to give. A run is completed only once its warnings have
+# been given, because the user can turn a warning into an error.
 .with_problem_log <- function(expr, finish = function(status, problems, data) NULL) {
   problems <- NULL
+  grouped <- list() # warnings about several problems, ready to give
   # A record can arrive twice: when it is found and when it is reported.
   add <- function(records) problems <<- unique(rbind(problems, records))
   close <- function(status, data = NULL) {
     note <- finish(status, problems, data)
     if (!is.null(note)) warning(note, call. = FALSE)
+  }
+  give_warnings <- function() {
+    for (condition in grouped) warning(condition)
     held <- problems[problems$level == "warning", , drop = FALSE]
     if (NROW(held) > 0) {
       header <- if (length(.format_problems(held)) > 1) "Problems found while generating mock data"
       warning(.problems_condition(held, "warning", .report_problems(held, header)))
     }
   }
+  with_records <- function(e) {
+    e$problems <- problems
+    class(e) <- unique(c("mockdata_problems", class(e)))
+    e
+  }
   # With options(warn = 2), a warning becomes an error. It must not replace the
   # error that stopped the run, so its text is printed as a message.
   close_stopped <- function() {
     withCallingHandlers(
-      tryCatch(close("stopped"), error = function(e) message(conditionMessage(e))),
+      tryCatch({
+        close("stopped")
+        give_warnings()
+      }, error = function(e) message(conditionMessage(e))),
       warning = function(w) {
         if (getOption("warn") >= 2) {
           message(conditionMessage(w))
@@ -245,10 +263,11 @@
     warning = function(w) {
       if (inherits(w, "mockdata_problems")) {
         add(w$problems)
+        grouped[[length(grouped) + 1]] <<- w
       } else {
         add(.as_problem(w))
-        invokeRestart("muffleWarning")
       }
+      invokeRestart("muffleWarning")
     },
     message = function(m) {
       if (inherits(m, "mockdata_problem")) add(m$problem)
@@ -256,12 +275,16 @@
     error = function(e) {
       add(if (inherits(e, "mockdata_problems")) e$problems else .as_problem(e))
       close_stopped()
-      e$problems <- problems
-      class(e) <- unique(c("mockdata_problems", class(e)))
-      stop(e)
+      stop(with_records(e))
     }
   )
   attr(data, "mockdata_problems") <- problems
+
+  # If a warning stops the run here, no data are returned.
+  completed <- FALSE
+  on.exit(if (!completed) finish("stopped", problems, NULL))
+  withCallingHandlers(give_warnings(), error = function(e) stop(with_records(e)))
+  completed <- TRUE
   close("completed", data)
   data
 }

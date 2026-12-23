@@ -65,21 +65,19 @@
     if (!parseable) next
     missing <- setdiff(.formula_dependencies(variable), spec_names)
     if (length(missing) > 0) {
-      stop(
+      .stop_problem("dependency_unknown", variable$name, paste0(
         "Formula for variable '", variable$name,
         "' references unknown variable(s): ",
-        paste(missing, collapse = ", "),
-        call. = FALSE
-      )
+        paste(missing, collapse = ", ")
+      ))
     }
     disallowed <- setdiff(.formula_function_symbols(variable), .formula_allowlist)
     if (length(disallowed) > 0) {
-      stop(
+      .stop_problem("setting_invalid", variable$name, paste0(
         "Formula for variable '", variable$name,
         "' uses function(s) not permitted in mockFormula expressions: ",
-        paste(disallowed, collapse = ", "),
-        call. = FALSE
-      )
+        paste(disallowed, collapse = ", ")
+      ))
     }
   }
   invisible(TRUE)
@@ -104,11 +102,10 @@
       }
     }
     if (!progressed) {
-      stop(
+      .stop_problem("dependency_cycle", remaining, paste0(
         label, " dependency cycle or unresolved ordering among: ",
-        paste(remaining, collapse = ", "),
-        call. = FALSE
-      )
+        paste(remaining, collapse = ", ")
+      ))
     }
   }
   ordered
@@ -149,6 +146,30 @@
     env[[fn]] <- get(fn, envir = .BaseNamespaceEnv)
   }
   env
+}
+
+#' @noRd
+# Calculate one formula. R's own warnings and errors do not say which formula
+# they came from, so each is given a record that does.
+.for_formula <- function(name, expr) {
+  describe <- function(condition, prefix) {
+    text <- conditionMessage(condition)
+    if (grepl(paste0("'", name, "'"), text, fixed = TRUE)) text else paste0(prefix, text)
+  }
+  withCallingHandlers(
+    expr,
+    warning = function(w) {
+      if (!inherits(w, "mockdata_problem")) {
+        .warn_problem("formula_warning", name, describe(w, "has a formula that gave a warning: "))
+        invokeRestart("muffleWarning")
+      }
+    },
+    error = function(e) {
+      if (!inherits(e, "mockdata_problem")) {
+        .stop_problem("formula_failed", name, describe(e, "has a formula that failed: "))
+      }
+    }
+  )
 }
 
 #' Evaluate formula-derived variables over generated data
@@ -212,22 +233,24 @@ evaluate_mock_formulas <- function(data, spec, seed = NULL) {
     fn_env <- .formula_parent_env()
     for (name in ordered) {
       variable <- spec$variables[[name]]
-      values <- eval(
-        .parse_mock_formula(variable),
-        envir = as.list(data),
-        enclos = fn_env
-      )
-      if (length(values) == 1 && nrow(data) != 1) {
-        values <- rep(values, nrow(data))   # scalar formulas broadcast
-      }
-      if (length(values) != nrow(data)) {
-        stop(
-          "Formula for variable '", name, "' returned length ", length(values),
-          ", expected ", nrow(data), ".",
-          call. = FALSE
+      data[[name]] <- .for_formula(name, {
+        values <- eval(
+          .parse_mock_formula(variable),
+          envir = as.list(data),
+          enclos = fn_env
         )
-      }
-      data[[name]] <- .coerce_formula_rtype(values, variable$rtype, name)
+        if (length(values) == 1 && nrow(data) != 1) {
+          values <- rep(values, nrow(data))   # scalar formulas broadcast
+        }
+        if (length(values) != nrow(data)) {
+          stop(
+            "Formula for variable '", name, "' returned length ", length(values),
+            ", expected ", nrow(data), ".",
+            call. = FALSE
+          )
+        }
+        .coerce_formula_rtype(values, variable$rtype, name)
+      })
     }
     data
   })

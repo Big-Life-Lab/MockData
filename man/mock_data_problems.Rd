@@ -45,12 +45,17 @@ other operations drop attributes, so read the records first.
 \item \code{missing_code_rounded}: Decimal missing codes on an integer variable would be rounded.
 \item \code{number_unreadable}: A cell that should hold a number does not.
 \item \code{type_unsupported}: The variable type is missing or not supported.
-\item \code{setting_invalid}: Another setting of the variable is not valid, such as a proportion.
+\item \code{setting_invalid}: Another setting is not valid, such as a proportion.
 \item \code{anchor_missing}: A survival date has no \code{anchor}.
 \item \code{dependency_skipped}: The variable needs another variable that was skipped.
+\item \code{dependency_unknown}: The variable needs another variable that does not exist.
+\item \code{dependency_cycle}: Variables need each other, so none can be calculated first.
+\item \code{formula_failed}: A formula could not be calculated.
+\item \code{formula_warning}: R gave a warning while a formula was calculated.
 \item \code{source_name_missing}: \code{variableStart} does not name a source variable.
 \item \code{source_values_conflict}: Variables share a source but have no values in common.
 \item \code{source_values_unread}: A variable cannot read some values of the source it shares.
+\item \code{source_rows_unreached}: A shared source never holds some values that the variable lists.
 \item \code{proportions_adjusted}: Proportions did not add to 1 and were adjusted.
 \item \code{formula_conflict}: The worksheet rows give different formulas.
 \item \code{distribution_unreadable}: The distribution could not be read, so uniform was used.

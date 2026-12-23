@@ -257,12 +257,14 @@
   }, character(1), USE.NAMES = FALSE)
 
   if (anyNA(source)) {
-    .stop_problem("source_name_missing", NA_character_, paste0(
-      "variableStart names no source variable for: ",
-      paste(harmonized[is.na(source)], collapse = ", "),
-      ". Add '", database, "::<name>' or a default '[<name>]' to variableStart, ",
-      "or remove '", database, "' from databaseStart."
-    ))
+    .stop_problem(
+      "source_name_missing", harmonized[is.na(source)],
+      "has no source variable in variableStart.",
+      action = paste0(
+        "Add '", database, "::<name>' or a default '[<name>]' to variableStart, ",
+        "or remove '", database, "' from databaseStart."
+      )
+    )
   }
   source[source == ""] <- harmonized[source == ""]
 
@@ -311,16 +313,19 @@
     }
   }
 
-  for (i in which(lengths(lapply(choices, `[[`, "unreached")) > 0)) {
+  for (i in seq_along(choices)) {
     unreached <- choices[[i]]$unreached
-    warning(
-      "Source '", shared[i], "' comes from '", chosen[i], "', so it never holds some values ",
-      "that the worksheet lists: ",
-      paste0("'", names(unreached), "' (", vapply(unreached, paste, character(1), collapse = ", "), ")",
-             collapse = "; "),
-      ". Check that these definitions belong to the same survey cycle.",
-      call. = FALSE
-    )
+    for (variable in names(unreached)) {
+      .warn_problem(
+        "source_rows_unreached", variable,
+        paste0("lists values that its source '", shared[i], "' never holds."),
+        cause = paste0(
+          "They are ", paste(unreached[[variable]], collapse = ", "),
+          ". The source comes from '", chosen[i], "'."
+        ),
+        action = "Check that these definitions belong to the same survey cycle."
+      )
+    }
   }
 
   diagnostics <- attr(data, "mockdata_diagnostics", exact = TRUE)

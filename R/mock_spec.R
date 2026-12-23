@@ -978,10 +978,10 @@ print.mock_spec_validation_result <- function(x, ...) {
     return(character(0))
   }
   if (!variable$rtype %in% allowed) {
-    return(paste0(
+    return(c(type_unsupported = paste0(
       label, "has rType '", variable$rtype, "', which a ", variable$type,
       " variable cannot use. Use one of: ", paste(allowed, collapse = ", "), "."
-    ))
+    )))
   }
   if (variable$type != "categorical" || variable$rtype %in% c("factor", "character")) {
     return(character(0))
@@ -1115,6 +1115,21 @@ print.mock_spec_validation_result <- function(x, ...) {
 }
 
 #' @noRd
+# One record for each error text. Its name, if it has one, is the identifier.
+.validation_problems <- function(errors, where = NULL) {
+  ids <- names(errors) %||% rep("", length(errors))
+  ids[ids == ""] <- "setting_invalid"
+  do.call(rbind, Map(function(text, id) {
+    if (is.null(where)) {
+      return(.as_problem(simpleError(text), id = id))
+    }
+    .problem(id, where, .without_variable_name(text, where))
+  }, unname(errors), ids))
+}
+
+#' @noRd
+# Returns the text of each error, named with its identifier if it is not
+# "setting_invalid".
 .validate_mock_spec_variable <- function(variable) {
   errors <- character(0)
 
@@ -1232,6 +1247,7 @@ validate_mock_spec <- function(spec, n = NULL, strict = TRUE) {
   errors <- character(0)
   warnings <- character(0)
   info <- character(0)
+  order_problems <- NULL
 
   if (!is_mock_spec(spec)) {
     errors <- c(errors, "spec must be a mock_spec object.")
@@ -1261,23 +1277,23 @@ validate_mock_spec <- function(spec, n = NULL, strict = TRUE) {
         errors <- c(errors, .validate_mock_spec_variable(variable))
       }
 
-      formula_error <- tryCatch({
+      # These two stop with a record of their own.
+      ordering <- function(expr) {
+        tryCatch({
+          expr
+          character(0)
+        }, error = function(e) {
+          order_problems <<- rbind(order_problems, .as_problem(e))
+          stats::setNames(conditionMessage(e), "recorded")
+        })
+      }
+      errors <- c(errors, ordering({
         .validate_formula_referents(spec)
         .order_formula_variables(spec)
-        NULL
-      }, error = function(e) conditionMessage(e))
-      if (!is.null(formula_error)) {
-        errors <- c(errors, formula_error)
-      }
+      }))
 
       errors <- c(errors, .validate_survival_referents(spec))
-      survival_error <- tryCatch({
-        .order_survival_variables(spec)
-        NULL
-      }, error = function(e) conditionMessage(e))
-      if (!is.null(survival_error)) {
-        errors <- c(errors, survival_error)
-      }
+      errors <- c(errors, ordering(.order_survival_variables(spec)))
     }
   }
 
@@ -1289,10 +1305,14 @@ validate_mock_spec <- function(spec, n = NULL, strict = TRUE) {
   }
 
   valid <- length(errors) == 0
-  result <- .new_mock_spec_validation_result(valid, errors, warnings, info)
+  result <- .new_mock_spec_validation_result(valid, unname(errors), warnings, info)
 
   if (!valid && isTRUE(strict)) {
-    stop(paste(errors, collapse = "\n"), call. = FALSE)
+    recorded <- (names(errors) %||% rep("", length(errors))) == "recorded"
+    stop(.problems_condition(
+      rbind(.validation_problems(errors[!recorded]), order_problems),
+      "error", paste(errors, collapse = "\n")
+    ))
   }
 
   result

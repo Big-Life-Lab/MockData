@@ -42,6 +42,11 @@ catch_warnings <- function(expr) {
   list(value = value, warnings = texts)
 }
 
+ids_of <- function(x) {
+  problems <- mock_data_problems(x)
+  stats::setNames(problems$id, problems$where)
+}
+
 # ---- Grouped warnings --------------------------------------------------------
 
 test_that("warnings are given once, at the end, with shared problems on one line", {
@@ -101,6 +106,54 @@ test_that("an error without records of its own still carries the earlier ones", 
   expect_equal(mock_data_problems(err)$where[1], "bad")
   expect_equal(read_log(path)$Where[2], "bad")
   expect_gt(nrow(mock_data_problems(err)), 1)
+})
+
+test_that("a warning that stops a finished run is recorded as stopping it", {
+  path <- tempfile()
+  old <- options(warn = 2)
+  on.exit(options(old))
+  err <- tryCatch(run(uneven_variables, uneven_details, log_file = path), error = identity)
+
+  expect_s3_class(err, "mockdata_problems")
+  expect_equal(ids_of(err), c(sex = "proportions_adjusted", smoke = "proportions_adjusted"))
+  expect_equal(read_log(path)$Status[1], "stopped")
+  expect_equal(read_log(path)$`Variables-returned`[1], "0")
+
+  # The warning about skipped variables repeats records and does not add one.
+  err <- tryCatch(
+    run(mixed_variables, mixed_details, on_problem = "skip", log_file = path), error = identity
+  )
+  expect_equal(ids_of(err), c(years_a = "range_unreadable"))
+  expect_equal(read_log(path)$Status[1], "stopped")
+})
+
+test_that("a run that the caller stops at a warning is not recorded as completed", {
+  path <- tempfile()
+  result <- tryCatch(
+    run(uneven_variables, uneven_details, log_file = path), warning = function(w) "stopped here"
+  )
+
+  expect_equal(result, "stopped here")
+  expect_equal(read_log(path)$Status[1], "stopped")
+  suppressWarnings(run(uneven_variables, uneven_details, log_file = path))
+  expect_equal(read_log(path)$Status[1], "completed")
+})
+
+test_that("each formula keeps its own record of a warning or an error", {
+  variables <- log_variables(c("x", "y"))
+  details <- log_details(c("x", "y"), "copy", mockFormula = "sqrt(-1)")
+  result <- catch_warnings(run(variables, details))
+  problems <- mock_data_problems(result$value)
+
+  expect_equal(problems$where, c("x", "y"))
+  expect_equal(problems$id, rep("formula_warning", 2))
+  expect_length(result$warnings, 1)
+  expect_match(result$warnings, "2 variables ('x', 'y')", fixed = TRUE)
+
+  details$mockFormula <- "cut(1, breaks = c(1, 1, 5))"
+  problems <- mock_data_problems(tryCatch(run(variables, details), error = identity))
+  expect_equal(problems$where, "x")
+  expect_equal(problems$id, "formula_failed")
 })
 
 test_that("a run without problems gives no warning and no records", {
@@ -236,11 +289,6 @@ test_that("with validate = FALSE, each skipped variable is recorded by name", {
 
 # ---- Identifiers -------------------------------------------------------------
 
-ids_of <- function(x) {
-  problems <- mock_data_problems(x)
-  stats::setNames(problems$id, problems$where)
-}
-
 test_that("each kind of worksheet problem has its own identifier", {
   variables <- log_variables(
     c("unreadable", "no_rows", "code", "rounded", "wait", "mean", "kind"),
@@ -275,6 +323,43 @@ test_that("problems with categories have identifiers", {
     empty = "category_range_empty", all_missing = "category_range_empty",
     none = "levels_missing"
   ))
+})
+
+test_that("an output type that cannot be generated is skipped or listed by name", {
+  variables <- log_variables(c("age", "a", "b"))
+  variables$rType <- c("double", "complex", "raw")
+  details <- log_details(variables$variable, "[1,8]")
+  expected <- c(a = "type_unsupported", b = "type_unsupported")
+
+  expect_equal(ids_of(tryCatch(run(variables, details), error = identity)), expected)
+  data <- suppressWarnings(run(variables, details, on_problem = "skip"))
+  expect_named(data, "age")
+  expect_equal(ids_of(data), expected)
+})
+
+test_that("problems between variables name the variable and keep the advice", {
+  problems_of <- function(formula) {
+    variables <- log_variables(c("a", "b"))
+    tryCatch(run(variables, log_details(c("a", "b"), "copy", mockFormula = formula)), error = identity)
+  }
+  err <- problems_of(c("nowhere + 1", "2"))
+  expect_equal(ids_of(err), c(a = "dependency_unknown"))
+  expect_match(conditionMessage(err), "validate = FALSE")
+  expect_equal(ids_of(problems_of(c("b + 1", "a + 1"))), c(a = "dependency_cycle", b = "dependency_cycle"))
+  expect_equal(ids_of(problems_of(c("system('ls')", "2"))), c(a = "setting_invalid"))
+
+  variables <- log_variables("death", "Date", anchor = "entry", followup_min = 1, followup_max = 9, event_prop = 0.5)
+  err <- tryCatch(run(variables, log_details("death", "[2001-01-01,2005-12-31]")), error = identity)
+  expect_equal(ids_of(err), c(death = "dependency_unknown"))
+})
+
+test_that("each variable without a source name has a record", {
+  variables <- log_variables(c("a", "b"), variableStart = "cycle2::X")
+  err <- tryCatch(
+    run(variables, log_details(c("a", "b"), "[1,8]"), column_names = "source"), error = identity
+  )
+
+  expect_equal(ids_of(err), c(a = "source_name_missing", b = "source_name_missing"))
 })
 
 test_that("a variable left out with another has the identifier for that", {

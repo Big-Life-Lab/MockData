@@ -20,6 +20,7 @@
   The default, `"stop"`, stops with the full list.
 - `create_mock_data()` gives its warnings once, at the end of the run, with
   variables that share a problem on one line.
+- Warnings and errors from a formula name the variable that they belong to.
 - New `mock_data_problems()` lists the problems from a run as a data frame. Each
   has a fixed identifier in the `id` column, such as `range_unreadable`, so that
   code can count or select problems without reading the messages.

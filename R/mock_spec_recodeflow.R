@@ -832,9 +832,7 @@ mock_spec_from_recodeflow <- function(variables,
         spec_variable <- .recodeflow_to_spec_variable(var_row, details, databaseStart)
         invalid <- .validate_mock_spec_variable(spec_variable)
         if (length(invalid) > 0) {
-          problems[[i]] <<- .problem(
-            "setting_invalid", name, .without_variable_name(invalid, name)
-          )
+          problems[[i]] <<- .validation_problems(invalid, name)
         }
         spec_variable
       },
@@ -866,11 +864,17 @@ mock_spec_from_recodeflow <- function(variables,
     provenance$role <- paste(role, collapse = ",")
   }
 
-  spec <- mock_spec(
-    spec_variables,
-    spec_version = spec_version,
-    provenance = provenance,
-    model_hint = model_hint
+  spec <- tryCatch(
+    mock_spec(
+      spec_variables,
+      spec_version = spec_version,
+      provenance = provenance,
+      model_hint = model_hint
+    ),
+    mockdata_problems = function(e) {
+      e$message <- paste(c(conditionMessage(e), advice), collapse = "\n")
+      stop(e)
+    }
   )
   if (!is.null(problems)) {
     attr(spec, "skipped") <- list(problems = problems, total = nrow(variables))
