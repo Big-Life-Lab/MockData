@@ -237,6 +237,9 @@
 #'   skipped.
 #' @param log_file Character or `NULL` (default). Path of a run file to write.
 #'   See Details.
+#' @param missing_share Number from 0 up to, but not including, 1, or `NULL`
+#'   (default). The share of values that are missing codes, for every variable
+#'   that lists some and has no `proportion` of its own. See Details.
 #'
 #' @return Data frame with n rows and one column per enabled variable (fewer
 #'   when `column_names = "source"` and variables share a source). When the
@@ -279,6 +282,16 @@
 #' share it. Read it with
 #' `read.dcf(log_file, all = TRUE)`: the first row describes the run, and each
 #' later row is one problem.
+#'
+#' **Share of missing codes**: A `proportion` column in the details sets the share
+#' of each category and missing code. For a variable without one, set
+#' `missing_share`. Its missing codes then have that share together, split equally
+#' among their rows, and its valid rows share the rest equally. The rule is the
+#' same for every type of variable. With the default, `NULL`, every row of a
+#' categorical variable has the same weight, so missing codes can be half of the
+#' values, and a continuous variable has no missing codes.
+#' The number of people with a missing code is rounded once for each variable and
+#' then divided among its codes, so a small sample may not have every code.
 #'
 #' In the v0.4 path, baseline generation and post-processing draw from distinct,
 #' independent sub-streams derived from a single `seed`; output is reproducible
@@ -379,7 +392,8 @@ create_mock_data <- function(databaseStart,
                              verbose = FALSE,
                              column_names = c("harmonized", "source"),
                              on_problem = c("stop", "skip"),
-                             log_file = NULL) {
+                             log_file = NULL,
+                             missing_share = NULL) {
 
   if (!is.character(column_names) || !all(column_names %in% c("harmonized", "source"))) {
     stop("column_names must be \"harmonized\" or \"source\".", call. = FALSE)
@@ -398,6 +412,7 @@ create_mock_data <- function(databaseStart,
     )
   }
   .check_log_file(log_file)
+  .check_missing_share(missing_share)
 
   finish <- function(status, problems, data) NULL
   if (!is.null(log_file)) {
@@ -408,7 +423,8 @@ create_mock_data <- function(databaseStart,
       Seed = if (is.null(seed)) "none" else .log_number(seed),
       Validate = isTRUE(validate),
       `Column-names` = column_names,
-      `On-problem` = on_problem
+      `On-problem` = on_problem,
+      `Missing-share` = if (is.null(missing_share)) "none" else .log_number(missing_share)
     )
     worksheets <- list(variables = variables, variable_details = variable_details)
     finish <- function(status, problems, data) {
@@ -419,7 +435,7 @@ create_mock_data <- function(databaseStart,
   .with_problem_log(
     .generate_mock_data(
       databaseStart, variables, variable_details, n, seed, validate, verbose,
-      column_names, on_problem
+      column_names, on_problem, missing_share
     ),
     finish
   )
@@ -428,7 +444,8 @@ create_mock_data <- function(databaseStart,
 #' @noRd
 # The work of create_mock_data(), once its settings are checked.
 .generate_mock_data <- function(databaseStart, variables, variable_details, n,
-                                seed, validate, verbose, column_names, on_problem) {
+                                seed, validate, verbose, column_names, on_problem,
+                                missing_share = NULL) {
 
   # ========== LOAD METADATA ==========
 
@@ -436,6 +453,7 @@ create_mock_data <- function(databaseStart,
   variable_details <- .load_metadata_df(
     variable_details, "variable_details", verbose = verbose
   )
+  variable_details <- .fill_missing_share(variable_details, databaseStart, missing_share)
   if (is.null(variable_details) && verbose) {
     message("No details file provided - using simple fallback generation")
   }

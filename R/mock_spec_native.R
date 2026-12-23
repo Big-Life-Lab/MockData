@@ -8,13 +8,15 @@
 # Named generation stages -> fixed L'Ecuyer-CMRG sub-stream indices. Indices
 # are FROZEN: adding a future stage must not renumber baseline/postprocess, or
 # seeded output for existing features would shift. correlate (#42) is reserved
-# though unused; survival (#40) is appended, never inserted.
+# though unused; survival (#40) and within_group (#74) are appended, never
+# inserted.
 .MOCK_STAGES <- c(
   baseline    = 0L,
   postprocess = 1L,
   formula     = 2L,
   correlate   = 3L,
-  survival    = 4L
+  survival    = 4L,
+  within_group = 5L
 )
 
 #' @noRd

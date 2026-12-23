@@ -50,6 +50,7 @@ other operations drop attributes, so read the records first.
 \item \code{dependency_skipped}: The variable needs another variable that was skipped.
 \item \code{dependency_unknown}: The variable needs another variable that does not exist.
 \item \code{dependency_cycle}: Variables need each other, so none can be calculated first.
+\item \code{dependency_blocked}: The variable needs others that need each other.
 \item \code{formula_failed}: A formula could not be calculated.
 \item \code{formula_warning}: R gave a warning while a formula was calculated.
 \item \code{source_name_missing}: \code{variableStart} does not name a source variable.

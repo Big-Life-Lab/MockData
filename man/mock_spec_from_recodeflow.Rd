@@ -11,7 +11,8 @@ mock_spec_from_recodeflow(
   role = "enabled",
   exclude_derived = TRUE,
   spec_version = .mock_spec_version,
-  model_hint = "auto"
+  model_hint = "auto",
+  missing_share = NULL
 )
 }
 \arguments{
@@ -33,6 +34,11 @@ exact comma-separated \code{databaseStart} values.}
 \item{spec_version}{Character version of the specification shape.}
 
 \item{model_hint}{Backend hint for the returned specification.}
+
+\item{missing_share}{Number from 0 up to, but not including, 1, or \code{NULL}
+(default). The share of values that are missing codes, for every variable
+that lists some and has no \code{proportion} of its own. See Details of
+\code{\link[=create_mock_data]{create_mock_data()}}.}
 }
 \value{
 A validated \code{mock_spec} object.
@@ -57,6 +63,10 @@ categorical levels and proportions, carries
 \code{censored_by}, \code{followup_min}, \code{followup_max}, \code{event_prop}, \code{distribution},
 \code{shape} and \code{rate}. A date row with survival parameters but no \code{anchor} is
 an error.
+
+A decimal missing code on a variable with \code{rType = "integer"} is an error even
+when its proportion is zero, because the worksheet disagrees with itself.
+\code{\link[=mock_continuous]{mock_continuous()}} stops only for codes that could be drawn.
 
 By default, variables identified by \verb{DerivedVar::} or \verb{Func::} rows are
 excluded because they should be evaluated after raw mock variables are

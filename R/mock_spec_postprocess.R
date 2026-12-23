@@ -125,10 +125,14 @@
 
   if (is.logical(target) || variable$rtype == "logical") {
     value_chr <- as.character(values)
-    if (!all(value_chr %in% c("TRUE", "FALSE", "true", "false", "1", "0"))) {
+    given <- !is.na(values)
+    if (!all(value_chr[given] %in% c("TRUE", "FALSE", "true", "false", "1", "0"))) {
       stop("Variable '", variable$name, "' has logical post-processing values that cannot be parsed.", call. = FALSE)
     }
-    return(value_chr %in% c("TRUE", "true", "1"))
+    # %in% alone would turn a missing value into FALSE.
+    converted <- value_chr %in% c("TRUE", "true", "1")
+    converted[!given] <- NA
+    return(converted)
   }
 
   as.character(values)
@@ -141,7 +145,8 @@
   }
 
   if (inherits(target, "factor")) {
-    missing_levels <- setdiff(as.character(values), levels(target))
+    # A missing value is not a category, so it does not become a level.
+    missing_levels <- setdiff(as.character(values[!is.na(values)]), levels(target))
     if (length(missing_levels) > 0) {
       levels(target) <- c(levels(target), missing_levels)
     }
@@ -181,13 +186,12 @@
     return(.sample_values(parsed$values, n, replace = TRUE))
   }
 
-  values <- stats::runif(n, parsed$min, parsed$max)
   if (.garbage_is_whole(variable)) {
+    # Every whole number inside the range is equally likely.
     limits <- .limits_inside(parsed, whole = TRUE)
-    values <- pmin(pmax(round(values), limits[1]), limits[2])
+    return(pmin(floor(stats::runif(n, limits[1], limits[2] + 1)), limits[2]))
   }
-
-  values
+  stats::runif(n, parsed$min, parsed$max)
 }
 
 #' @noRd
@@ -195,6 +199,31 @@
   # Keep the long-standing garbage convention deterministic: low rules run
   # before high rules; any future rule names follow in caller order.
   c(intersect(c("low", "high"), rule_names), setdiff(rule_names, c("low", "high")))
+}
+
+#' @noRd
+# How many of `n` rows get each missing code. Each code's share is rounded on its
+# own, unless the variable has one share for all of its codes (`missing_total`,
+# from missing_share). Then the total is rounded once and divided: every code gets
+# the whole part of its share, and the rows left over go to the largest remainders,
+# in the order of the codes if remainders are equal.
+.missing_counts <- function(n, variable) {
+  weights <- variable$missing_proportions
+  # The total no longer applies if the shares were changed after it was set.
+  if (is.null(variable$missing_total) ||
+      abs(sum(weights) - variable$missing_total) > .mock_spec_probability_tolerance) {
+    return(round(n * weights))
+  }
+  total <- round(n * variable$missing_total)
+  if (total == 0 || sum(weights) == 0) {
+    return(rep(0, length(weights)))
+  }
+  # Rounding removes the error in sums such as 0.1 + 0.2, which would break ties.
+  exact <- round(total * weights / sum(weights), 9)
+  counts <- floor(exact)
+  extra <- utils::head(order(counts - exact), total - sum(counts))
+  counts[extra] <- counts[extra] + 1
+  counts
 }
 
 #' @noRd
@@ -217,9 +246,9 @@
   assigned <- integer(0)
   assigned_codes <- character(0)
 
+  counts <- .missing_counts(length(values), variable)
   for (i in seq_along(variable$missing_codes)) {
-    proportion <- variable$missing_proportions[[i]]
-    n_assign <- round(length(values) * proportion)
+    n_assign <- counts[[i]]
     if (n_assign == 0) {
       next
     }

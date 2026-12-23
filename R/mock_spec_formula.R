@@ -52,6 +52,7 @@
 #' @noRd
 .validate_formula_referents <- function(spec) {
   spec_names <- names(spec$variables)
+  problems <- NULL
   for (variable in spec$variables) {
     if (!.is_formula_variable(variable)) next
     # Unparseable formulas are reported once, by the per-variable validator
@@ -65,20 +66,23 @@
     if (!parseable) next
     missing <- setdiff(.formula_dependencies(variable), spec_names)
     if (length(missing) > 0) {
-      .stop_problem("dependency_unknown", variable$name, paste0(
+      problems <- rbind(problems, .problem("dependency_unknown", variable$name, paste0(
         "Formula for variable '", variable$name,
         "' references unknown variable(s): ",
         paste(missing, collapse = ", ")
-      ))
+      )))
     }
     disallowed <- setdiff(.formula_function_symbols(variable), .formula_allowlist)
     if (length(disallowed) > 0) {
-      .stop_problem("setting_invalid", variable$name, paste0(
+      problems <- rbind(problems, .problem("setting_invalid", variable$name, paste0(
         "Formula for variable '", variable$name,
         "' uses function(s) not permitted in mockFormula expressions: ",
         paste(disallowed, collapse = ", ")
-      ))
+      )))
     }
+  }
+  if (!is.null(problems)) {
+    stop(.problems_condition(problems, "error", paste(.format_problems(problems), collapse = "\n")))
   }
   invisible(TRUE)
 }
@@ -102,10 +106,37 @@
       }
     }
     if (!progressed) {
-      .stop_problem("dependency_cycle", remaining, paste0(
-        label, " dependency cycle or unresolved ordering among: ",
-        paste(remaining, collapse = ", ")
-      ))
+      # A variable is in a cycle when its own inputs lead back to it. Two
+      # variables are in the same cycle when each leads to the other.
+      waiting <- remaining
+      reaches <- lapply(stats::setNames(waiting, waiting), function(name) {
+        found <- character(0)
+        new <- intersect(dependencies[[name]], waiting)
+        while (length(new) > 0) {
+          found <- c(found, new)
+          new <- setdiff(intersect(unlist(dependencies[new]), waiting), found)
+        }
+        found
+      })
+      in_cycle <- waiting[vapply(waiting, function(name) name %in% reaches[[name]], logical(1))]
+      cycle_of <- function(name) {
+        in_cycle[vapply(in_cycle, function(other) {
+          other %in% reaches[[name]] && name %in% reaches[[other]]
+        }, logical(1))]
+      }
+      problems <- do.call(rbind, lapply(waiting, function(name) {
+        if (name %in% in_cycle) {
+          return(.problem("dependency_cycle", name, paste0(
+            label, " dependency cycle or unresolved ordering among: ",
+            paste(cycle_of(name), collapse = ", ")
+          )))
+        }
+        .problem("dependency_blocked", name, paste0(
+          "needs a variable in the dependency cycle among: ",
+          paste(intersect(in_cycle, reaches[[name]]), collapse = ", ")
+        ))
+      }))
+      stop(.problems_condition(problems, "error", paste(.format_problems(problems), collapse = "\n")))
     }
   }
   ordered

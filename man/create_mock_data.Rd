@@ -14,7 +14,8 @@ create_mock_data(
   verbose = FALSE,
   column_names = c("harmonized", "source"),
   on_problem = c("stop", "skip"),
-  log_file = NULL
+  log_file = NULL,
+  missing_share = NULL
 )
 }
 \arguments{
@@ -67,6 +68,10 @@ skipped.}
 
 \item{log_file}{Character or \code{NULL} (default). Path of a run file to write.
 See Details.}
+
+\item{missing_share}{Number from 0 up to, but not including, 1, or \code{NULL}
+(default). The share of values that are missing codes, for every variable
+that lists some and has no \code{proportion} of its own. See Details.}
 }
 \value{
 Data frame with n rows and one column per enabled variable (fewer
@@ -116,6 +121,16 @@ the names of worksheet files without their folders, so review it before you
 share it. Read it with
 \code{read.dcf(log_file, all = TRUE)}: the first row describes the run, and each
 later row is one problem.
+
+\strong{Share of missing codes}: A \code{proportion} column in the details sets the share
+of each category and missing code. For a variable without one, set
+\code{missing_share}. Its missing codes then have that share together, split equally
+among their rows, and its valid rows share the rest equally. The rule is the
+same for every type of variable. With the default, \code{NULL}, every row of a
+categorical variable has the same weight, so missing codes can be half of the
+values, and a continuous variable has no missing codes.
+The number of people with a missing code is rounded once for each variable and
+then divided among its codes, so a small sample may not have every code.
 
 In the v0.4 path, baseline generation and post-processing draw from distinct,
 independent sub-streams derived from a single \code{seed}; output is reproducible
@@ -216,6 +231,7 @@ Other generators:
 \code{\link{mock_data_problems}()}
 
 Other mock generation APIs: 
+\code{\link{draw_within_group}()},
 \code{\link{generate_mock_data_native}()},
 \code{\link{generate_mock_data_simstudy}()},
 \code{\link{generate_survival_dates}()},
