@@ -53,6 +53,16 @@ test_that("a missing code inside a category range is not drawn as a valid code",
   expect_equal(a$missing_codes, "7")
 })
 
+test_that("a missing code is recognised however its number is written", {
+  for (code in c("2", "2.0", "02")) {
+    a <- category_spec(c("[1,3]", code), c("1", "NA::b"), proportion = c(0.9, 0.1))
+    expect_equal(a$levels, c("1", "3"))
+  }
+  # With codes that are not all numbers, "02" and "2" are different text.
+  a <- category_spec(c("[1,3]", "A", "02"), c("1", "2", "NA::b"))
+  expect_equal(a$levels, c("1", "2", "3", "A"))
+})
+
 test_that("a code listed twice is one level with the combined proportion", {
   a <- category_spec(c("1", "[1,2]"), proportion = c(0.5, 0.5))
   expect_equal(a$levels, c("1", "2"))
@@ -68,6 +78,15 @@ test_that("an integer category uses whole numbers inside its range, or stops", {
   expect_equal(integer_spec(c("[0.5,2.5)", "(2.5,4)"))$levels, c("1", "2", "3"))
   expect_error(integer_spec("(3,4)"), "'a'.*'\\(3,4\\)'.*no whole number")
   expect_error(integer_spec("[0.2,0.8]"), "no whole number")
+})
+
+test_that("whole numbers are found at the open, decimal and unbounded ends of a range", {
+  expect_equal(.category_range_codes("[1.5,inf)", TRUE), "2")
+  expect_equal(.category_range_codes("(2,inf)", TRUE), "3")
+  expect_equal(.category_range_codes("(-inf,1.8]", TRUE), "1")
+  expect_equal(.category_range_codes("(-inf,1)", TRUE), "0")
+  expect_equal(.category_range_codes("(0,101)", TRUE), as.character(1:100))
+  expect_equal(.category_range_codes("(0,101)"), as.character(1:100))
 })
 
 test_that("a category range without values stops", {

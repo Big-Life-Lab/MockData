@@ -7,8 +7,9 @@
   `recodeflow::rec_with_table()` can recode the mock data. Numeric codes are
   returned as numbers and not as factors. When variables share a source, the
   values come from the one that covers the most of the codes they list. A
-  warning names any variable that cannot read some of the values, and it is an
-  error if two of them have no values in common. The default is `"harmonized"`.
+  warning names any variable that cannot read some of the values, and any
+  worksheet rows that the column never reaches. It is an error if two of them
+  have no valid values in common. The default is `"harmonized"`.
   (#67)
 - `create_mock_data()` and `mock_spec_from_recodeflow()` now try every variable
   before stopping. One error lists all the variables that cannot be generated,
