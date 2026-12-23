@@ -57,6 +57,17 @@
   codes would be rounded. (#69)
 - A variable that is derived in one database but not in another is now generated
   where it is not derived. It used to be excluded everywhere. (#70)
+- An R missing value can again be used as a missing code of a number, as in
+  `missing_codes = NA_real_`. The text `"NA"` is still an error.
+- Only the variables that need each other are reported as a dependency cycle, and
+  separate cycles are listed separately. Variables that wait for a cycle have the
+  new identifier `dependency_blocked`.
+- Unknown inputs and forbidden functions in formulas are all reported together.
+  They used to stop at the first.
+- Garbage values for whole numbers are now equally likely across the range. The
+  two ends used to come up half as often. Seeded garbage values change.
+- If the run file cannot be written at the end of a run, the error keeps the
+  records of the problems found.
 
 # MockData 0.5.0 (2026-09-27)
 

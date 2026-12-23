@@ -181,13 +181,12 @@
     return(.sample_values(parsed$values, n, replace = TRUE))
   }
 
-  values <- stats::runif(n, parsed$min, parsed$max)
   if (.garbage_is_whole(variable)) {
+    # Every whole number inside the range is equally likely.
     limits <- .limits_inside(parsed, whole = TRUE)
-    values <- pmin(pmax(round(values), limits[1]), limits[2])
+    return(pmin(floor(stats::runif(n, limits[1], limits[2] + 1)), limits[2]))
   }
-
-  values
+  stats::runif(n, parsed$min, parsed$max)
 }
 
 #' @noRd

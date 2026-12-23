@@ -30,6 +30,7 @@
   dependency_skipped = "The variable needs another variable that was skipped.",
   dependency_unknown = "The variable needs another variable that does not exist.",
   dependency_cycle = "Variables need each other, so none can be calculated first.",
+  dependency_blocked = "The variable needs others that need each other.",
   formula_failed = "A formula could not be calculated.",
   formula_warning = "R gave a warning while a formula was calculated.",
   source_name_missing = "`variableStart` does not name a source variable.",
@@ -285,7 +286,8 @@
   on.exit(if (!completed) finish("stopped", problems, NULL))
   withCallingHandlers(give_warnings(), error = function(e) stop(with_records(e)))
   completed <- TRUE
-  close("completed", data)
+  # The run file can still fail here, and that warning may be an error.
+  withCallingHandlers(close("completed", data), error = function(e) stop(with_records(e)))
   data
 }
 

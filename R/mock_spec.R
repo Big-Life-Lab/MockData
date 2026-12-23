@@ -1042,7 +1042,11 @@ print.mock_spec_validation_result <- function(x, ...) {
     check(variable$levels, variable$proportions, "categories",
           "Use rType = \"factor\", or correct the categories.")
   }
-  check(variable$missing_codes, variable$missing_proportions, "missing codes",
+  # An R missing value fits every type. The text "NA" is a code like any other.
+  is_code <- !is.na(variable$missing_codes)
+  missing_shares <- variable$missing_proportions
+  if (length(missing_shares) == length(is_code)) missing_shares <- missing_shares[is_code]
+  check(variable$missing_codes[is_code], missing_shares, "missing codes",
         "Correct the codes or the rType.")
   errors
 }
@@ -1359,8 +1363,10 @@ validate_mock_spec <- function(spec, n = NULL, strict = TRUE) {
           expr
           character(0)
         }, error = function(e) {
-          order_problems <<- rbind(order_problems, .as_problem(e))
-          stats::setNames(conditionMessage(e), "recorded")
+          records <- if (inherits(e, "mockdata_problems")) e$problems else .as_problem(e)
+          order_problems <<- rbind(order_problems, records)
+          text <- if (inherits(e, "mockdata_problems")) .format_problems(records) else conditionMessage(e)
+          stats::setNames(text, rep("recorded", length(text)))
         })
       }
       errors <- c(errors, ordering({
