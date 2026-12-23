@@ -677,6 +677,10 @@
 #' `shape` and `rate`. A date row with survival parameters but no `anchor` is
 #' an error.
 #'
+#' A decimal missing code on a variable with `rType = "integer"` is an error even
+#' when its proportion is zero, because the worksheet disagrees with itself.
+#' [mock_continuous()] stops only for codes that could be drawn.
+#'
 #' By default, variables identified by `DerivedVar::` or `Func::` rows are
 #' excluded because they should be evaluated after raw mock variables are
 #' generated. When `databaseStart` is given, only that database's rows count, so

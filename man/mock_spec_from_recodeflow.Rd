@@ -58,6 +58,10 @@ categorical levels and proportions, carries
 \code{shape} and \code{rate}. A date row with survival parameters but no \code{anchor} is
 an error.
 
+A decimal missing code on a variable with \code{rType = "integer"} is an error even
+when its proportion is zero, because the worksheet disagrees with itself.
+\code{\link[=mock_continuous]{mock_continuous()}} stops only for codes that could be drawn.
+
 By default, variables identified by \verb{DerivedVar::} or \verb{Func::} rows are
 excluded because they should be evaluated after raw mock variables are
 generated. When \code{databaseStart} is given, only that database's rows count, so

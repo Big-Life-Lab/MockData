@@ -65,6 +65,7 @@ head(data)
 
 Other mock generation APIs: 
 \code{\link{create_mock_data}()},
+\code{\link{draw_within_group}()},
 \code{\link{generate_mock_data_simstudy}()},
 \code{\link{generate_survival_dates}()},
 \code{\link{postprocess_mock_data}()}

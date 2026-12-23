@@ -125,10 +125,14 @@
 
   if (is.logical(target) || variable$rtype == "logical") {
     value_chr <- as.character(values)
-    if (!all(value_chr %in% c("TRUE", "FALSE", "true", "false", "1", "0"))) {
+    given <- !is.na(values)
+    if (!all(value_chr[given] %in% c("TRUE", "FALSE", "true", "false", "1", "0"))) {
       stop("Variable '", variable$name, "' has logical post-processing values that cannot be parsed.", call. = FALSE)
     }
-    return(value_chr %in% c("TRUE", "true", "1"))
+    # %in% alone would turn a missing value into FALSE.
+    converted <- value_chr %in% c("TRUE", "true", "1")
+    converted[!given] <- NA
+    return(converted)
   }
 
   as.character(values)
@@ -141,7 +145,8 @@
   }
 
   if (inherits(target, "factor")) {
-    missing_levels <- setdiff(as.character(values), levels(target))
+    # A missing value is not a category, so it does not become a level.
+    missing_levels <- setdiff(as.character(values[!is.na(values)]), levels(target))
     if (length(missing_levels) > 0) {
       levels(target) <- c(levels(target), missing_levels)
     }
@@ -181,13 +186,12 @@
     return(.sample_values(parsed$values, n, replace = TRUE))
   }
 
-  values <- stats::runif(n, parsed$min, parsed$max)
   if (.garbage_is_whole(variable)) {
+    # Every whole number inside the range is equally likely.
     limits <- .limits_inside(parsed, whole = TRUE)
-    values <- pmin(pmax(round(values), limits[1]), limits[2])
+    return(pmin(floor(stats::runif(n, limits[1], limits[2] + 1)), limits[2]))
   }
-
-  values
+  stats::runif(n, parsed$min, parsed$max)
 }
 
 #' @noRd

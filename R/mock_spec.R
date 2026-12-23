@@ -746,18 +746,30 @@ mock_spec_formula <- function(name,
 #' Create a survival date variable specification
 #'
 #' `mock_spec_survival()` describes a date generated relative to an anchor
-#' (entry) date: `floor(n * event_prop)` rows receive a date a follow-up time
-#' after the anchor, drawn within `[followup_min, followup_max]` days, and the
-#' rest are `NA` (censored). Survival variables are computed after baseline
-#' generation by [generate_survival_dates()], so the anchor must be another
-#' variable in the same [mock_spec()].
+#' (entry) date. Survival variables are computed after baseline generation by
+#' [generate_survival_dates()], so the anchor must be another variable in the
+#' same [mock_spec()].
+#'
+#' There are two ways to say who has an event and when:
+#'
+#' - **A window.** `floor(n * event_prop)` rows, chosen at random, receive a date
+#'   within `[followup_min, followup_max]` days of the anchor. The rest are `NA`.
+#'   No other variable is related to the event.
+#' - **A risk for each person.** `risk` names a column of the data that holds each
+#'   person's chance of an event within `risk_period` days. Time to the event has
+#'   a constant rate, `-log(1 - risk) / risk_period`, so events can also fall after
+#'   the period. The day of the anchor is day 0, so an event is within the period
+#'   if `date - anchor < risk_period`. Use this when the risks come from a known
+#'   model and you want to check that your code recovers it.
 #'
 #' @param name Variable name.
 #' @param anchor Name of the date variable this date is generated relative to.
 #' @param followup_min,followup_max Follow-up window in days after the anchor.
-#' @param event_prop Share of rows that receive an event, in `[0, 1]`.
-#' @param distribution Follow-up time distribution: `"uniform"`,
-#'   `"exponential"`, or `"gompertz"`.
+#'   Not used with `risk`.
+#' @param event_prop Share of rows that receive an event, in `[0, 1]`. Not used
+#'   with `risk`.
+#' @param distribution Distribution of follow-up time within a window:
+#'   `"uniform"`, `"exponential"`, or `"gompertz"`. Not used with `risk`.
 #' @param censored_by Optional name of a competing survival variable with the
 #'   same anchor. Where that date is earlier than this one, this one becomes
 #'   `NA`.
@@ -768,6 +780,16 @@ mock_spec_formula <- function(name,
 #' @param missing_codes,missing_proportions,garbage_rules,provenance,model_hint
 #'   As for other variable specifications; applied by post-processing after
 #'   the survival rules.
+#' @param risk Optional name of a column in the data passed to
+#'   [generate_survival_dates()]. It holds each person's risk of the event within
+#'   `risk_period`, from 0 up to but not including 1.
+#' @param risk_period Length of the period that `risk` refers to, as a whole number
+#'   of days. Five years is 1826 days.
+#' @param rate_ratio Optional name of a column of positive numbers that multiply
+#'   each person's rate. Use it to plant a known error, such as 1.3 in one group
+#'   and 1 elsewhere, and check that your calibration report finds it.
+#' @param end_date Optional `Date` when observation ends for everyone. Events after
+#'   it become `NA`.
 #'
 #' @return A `mock_spec_variable` object of type `"survival"`.
 #' @family mock specification APIs
@@ -784,12 +806,25 @@ mock_spec_formula <- function(name,
 #' )
 #' validate_mock_spec(spec)
 #'
+#' # Deaths that follow a known risk
+#' people <- data.frame(
+#'   interview = as.Date("2005-06-01"),
+#'   risk_5y = rep(c(0.02, 0.20), each = 50)
+#' )
+#' known <- mock_spec(
+#'   mock_spec_date("interview", range = as.Date(c("2005-01-01", "2005-12-31"))),
+#'   mock_spec_survival("death", anchor = "interview",
+#'     risk = "risk_5y", risk_period = 1826,
+#'     end_date = as.Date("2017-12-31"))
+#' )
+#' head(generate_survival_dates(people, known, seed = 1))
+#'
 #' @export
 mock_spec_survival <- function(name,
                                anchor,
-                               followup_min,
-                               followup_max,
-                               event_prop,
+                               followup_min = NULL,
+                               followup_max = NULL,
+                               event_prop = NULL,
                                distribution = "uniform",
                                censored_by = NULL,
                                shape = NULL,
@@ -799,7 +834,11 @@ mock_spec_survival <- function(name,
                                missing_proportions = numeric(0),
                                garbage_rules = list(),
                                provenance = "direct",
-                               model_hint = "native-postprocess") {
+                               model_hint = "native-postprocess",
+                               risk = NULL,
+                               risk_period = NULL,
+                               rate_ratio = NULL,
+                               end_date = NULL) {
   variable <- .new_mock_spec_variable(
     name = name,
     type = "survival",
@@ -817,7 +856,11 @@ mock_spec_survival <- function(name,
     followup_max = followup_max,
     event_prop = event_prop,
     shape = shape,
-    rate = rate
+    rate = rate,
+    risk = risk,
+    risk_period = risk_period,
+    rate_ratio = rate_ratio,
+    end_date = end_date
   )
   # Computed once at construction, as for mock_spec_formula(); anchor and
   # censored_by feed the shared dependency ordering (ADR D7).
@@ -1001,7 +1044,11 @@ print.mock_spec_validation_result <- function(x, ...) {
     check(variable$levels, variable$proportions, "categories",
           "Use rType = \"factor\", or correct the categories.")
   }
-  check(variable$missing_codes, variable$missing_proportions, "missing codes",
+  # An R missing value fits every type. The text "NA" is a code like any other.
+  is_code <- !is.na(variable$missing_codes)
+  missing_shares <- variable$missing_proportions
+  if (length(missing_shares) == length(is_code)) missing_shares <- missing_shares[is_code]
+  check(variable$missing_codes[is_code], missing_shares, "missing codes",
         "Correct the codes or the rType.")
   errors
 }
@@ -1312,20 +1359,21 @@ validate_mock_spec <- function(spec, n = NULL, strict = TRUE) {
         errors <- c(errors, .validate_mock_spec_variable(variable))
       }
 
-      # These two stop with a record of their own.
+      # Each of these stops with a record of its own. They run separately, so that
+      # a problem found by one does not hide a problem in another.
       ordering <- function(expr) {
         tryCatch({
           expr
           character(0)
         }, error = function(e) {
-          order_problems <<- rbind(order_problems, .as_problem(e))
-          stats::setNames(conditionMessage(e), "recorded")
+          records <- if (inherits(e, "mockdata_problems")) e$problems else .as_problem(e)
+          order_problems <<- rbind(order_problems, records)
+          text <- if (inherits(e, "mockdata_problems")) .format_problems(records) else conditionMessage(e)
+          stats::setNames(text, rep("recorded", length(text)))
         })
       }
-      errors <- c(errors, ordering({
-        .validate_formula_referents(spec)
-        .order_formula_variables(spec)
-      }))
+      errors <- c(errors, ordering(.validate_formula_referents(spec)))
+      errors <- c(errors, ordering(.order_formula_variables(spec)))
 
       errors <- c(errors, .validate_survival_referents(spec))
       errors <- c(errors, ordering(.order_survival_variables(spec)))
