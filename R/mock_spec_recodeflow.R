@@ -255,11 +255,23 @@
   # bracketed code cannot be inserted as a value, so fail naming the variable
   # rather than writing the literal string into the data.
   codes <- as.character(codes)
+  stop_decimal <- function(code) {
+    stop(
+      "Variable '", variable, "' has decimal missing codes '", code,
+      "', but its rType is integer, so they would be rounded. ",
+      "Use rType = \"double\", or write whole-number codes.",
+      call. = FALSE
+    )
+  }
   expanded_codes <- character(0)
   expanded_proportions <- numeric(0)
   for (i in seq_along(codes)) {
     code <- trimws(codes[i])
     if (!startsWith(code, "[") && !startsWith(code, "(")) {
+      number <- suppressWarnings(as.numeric(code))
+      if (rtype == "integer" && !is.na(number) && number != trunc(number)) {
+        stop_decimal(code)
+      }
       expanded_codes <- c(expanded_codes, code)
       expanded_proportions <- c(expanded_proportions, proportions[i])
       next
@@ -280,12 +292,7 @@
       )
     }
     if (!is_integer && rtype == "integer") {
-      stop(
-        "Variable '", variable, "' has decimal missing codes '", code,
-        "', but its rType is integer, so they would be rounded. ",
-        "Use rType = \"double\", or write whole-number codes.",
-        call. = FALSE
-      )
+      stop_decimal(code)
     }
     expanded_codes <- c(expanded_codes, values)
     expanded_proportions <- c(
@@ -319,13 +326,14 @@
     return(character(0))
   }
   digits <- max(nchar(sub("^[^.]*\\.?", "", parts[3:4][is.finite(ends)])))
-  if (whole) digits <- 0
 
   # "(3,4)" has no whole number inside it, so try finer steps if allowed.
   for (places in if (whole) 0 else digits + 0:2) {
-    units <- c(ceiling(ends[1] * 10^places - 1e-6), floor(ends[2] * 10^places + 1e-6))
-    on_end <- is.finite(ends) & round(units / 10^places, places) == ends
-    units <- units + c(1, -1) * (open & on_end)
+    # The ends are written with `digits` decimals, so they are a whole number of
+    # steps. round() removes the error in products such as 0.07 * 100.
+    steps_to_ends <- if (whole) ends else round(ends * 10^places)
+    units <- c(ceiling(steps_to_ends[1]), floor(steps_to_ends[2]))
+    units <- units + c(1, -1) * (open & units == steps_to_ends)
     if (is.infinite(ends[1])) units[1] <- units[2]
     if (is.infinite(ends[2])) units[2] <- units[1]
     if (units[1] > units[2]) next
@@ -334,7 +342,7 @@
     } else {
       round(seq(units[1], units[2], length.out = .max_category_codes))
     }
-    return(unique(as.character(round(steps / 10^places, places))))
+    return(unique(formatC(steps / 10^places, format = "f", digits = places, drop0trailing = TRUE)))
   }
   character(0)
 }
