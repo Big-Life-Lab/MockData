@@ -111,7 +111,7 @@ test_that("a run without problems gives no warning and no records", {
 # ---- mock_data_problems() ----------------------------------------------------
 
 test_that("mock_data_problems() reads records from data and from an error", {
-  columns <- c("level", "where", "problem", "cause", "action")
+  columns <- c("level", "id", "where", "problem", "cause", "action")
   data <- suppressWarnings(run(uneven_variables, uneven_details))
   err <- tryCatch(run(mixed_variables, mixed_details), error = identity)
 
@@ -234,6 +234,107 @@ test_that("with validate = FALSE, each skipped variable is recorded by name", {
   expect_equal(problems$where[problems$level == "error"], c("a", "b"))
 })
 
+# ---- Identifiers -------------------------------------------------------------
+
+ids_of <- function(x) {
+  problems <- mock_data_problems(x)
+  stats::setNames(problems$id, problems$where)
+}
+
+test_that("each kind of worksheet problem has its own identifier", {
+  variables <- log_variables(
+    c("unreadable", "no_rows", "code", "rounded", "wait", "mean", "kind"),
+    distribution = c(NA, NA, NA, NA, "exponential", NA, NA),
+    mean = c(NA, NA, NA, NA, NA, "high", NA)
+  )
+  variables$rType[c(4, 7)] <- c("integer", "complex")
+  variables$variableType[7] <- "Unknown"
+  details <- log_details(
+    c("unreadable", "code", "code", "rounded", "rounded", "wait", "mean", "kind"),
+    c("copy", "[1,8]", "[97,99)", "[1,8]", "[9.7,9.9]", "[0,9]", "[0,9]", "[0,9]"),
+    c("copy", "copy", "NA::b", "copy", "NA::b", "copy", "copy", "copy")
+  )
+  err <- tryCatch(run(variables, details), error = identity)
+
+  expect_equal(ids_of(err), c(
+    unreadable = "range_unreadable", no_rows = "range_missing",
+    code = "missing_code_unlistable", rounded = "missing_code_rounded",
+    wait = "setting_invalid", mean = "number_unreadable", kind = "type_unsupported"
+  ))
+})
+
+test_that("problems with categories have identifiers", {
+  variables <- log_variables(c("empty", "all_missing", "none"), "Categorical")
+  details <- log_details(
+    c("empty", "all_missing", "all_missing", "none"),
+    c("(3,3)", "[7,9]", "[7,9]", "9"), c("1", "1", "NA::b", "NA::b")
+  )
+  err <- tryCatch(run(variables, details), error = identity)
+
+  expect_equal(ids_of(err), c(
+    empty = "category_range_empty", all_missing = "category_range_empty",
+    none = "levels_missing"
+  ))
+})
+
+test_that("a variable left out with another has the identifier for that", {
+  variables <- log_variables(c("bad", "good", "z"))
+  details <- log_details(
+    c("bad", "good", "z"), c("copy", "[1,8]", "DerivedVar::[bad]"),
+    mockFormula = c(NA, NA, "bad + 2")
+  )
+  data <- suppressWarnings(run(variables, details, on_problem = "skip"))
+
+  expect_equal(ids_of(data), c(bad = "range_unreadable", z = "dependency_skipped"))
+})
+
+test_that("warnings and information have identifiers", {
+  variables <- rbind(uneven_variables, log_variables(c("bmi")))
+  details <- rbind(uneven_details, log_details("bmi", "DerivedVar::[age]", "Func::f", proportion = NA))
+  data <- suppressMessages(suppressWarnings(run(variables, details)))
+
+  expect_equal(
+    ids_of(data)[c("sex", "smoke", "bmi")],
+    c(sex = "proportions_adjusted", smoke = "proportions_adjusted", bmi = "derived_left_out")
+  )
+})
+
+test_that("an error without a record has the identifier \"other\"", {
+  err <- tryCatch(run(transform(mixed_variables, role = "disabled"), mixed_details), error = identity)
+
+  expect_equal(mock_data_problems(err)$id, "other")
+  expect_equal(mock_data_problems(simpleError("boom"))$id, "other")
+})
+
+test_that("the legacy generator keeps identifiers", {
+  variables <- log_variables(c("a", "b"))
+  variables$rType <- c("complex", NA)
+  data <- suppressMessages(suppressWarnings(create_mock_data(
+    "cycle1", variables, NULL, n = 5, seed = 1, validate = FALSE
+  )))
+
+  expect_equal(ids_of(data), c(a = "type_unsupported", b = "type_unsupported"))
+})
+
+test_that("every identifier in the code is on the documented list", {
+  raisers <- c(".problem", ".stop_problem", ".warn_problem", ".inform_problem")
+  used <- character(0)
+  look <- function(x) {
+    if (is.call(x)) {
+      if (is.name(x[[1]]) && as.character(x[[1]]) %in% raisers && is.character(x[[2]])) {
+        used <<- c(used, x[[2]])
+      }
+      for (part in as.list(x)) if (!missing(part)) look(part)
+    }
+  }
+  namespace <- asNamespace("MockData")
+  for (name in ls(namespace, all.names = TRUE)) {
+    if (is.function(namespace[[name]])) look(body(namespace[[name]]))
+  }
+
+  expect_setequal(setdiff(used, ""), setdiff(names(.problem_ids), "other"))
+})
+
 # ---- The run file ------------------------------------------------------------
 
 test_that("no file is written unless asked for", {
@@ -262,6 +363,7 @@ test_that("the run file records the run, the versions, the seed and the problems
   expect_equal(log$Errors[1], "1")
   expect_equal(log$Warnings[1], "0")
   expect_equal(log$Level[2], "error")
+  expect_equal(log$Id[2], "range_unreadable")
   expect_equal(log$Where[2], "years_a")
   expect_match(log$Problem[2], "no parseable continuous range")
   expect_match(log$Cause[2], "recStart is 'copy'", fixed = TRUE)

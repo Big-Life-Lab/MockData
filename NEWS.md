@@ -19,7 +19,9 @@
   The default, `"stop"`, stops with the full list.
 - `create_mock_data()` gives its warnings once, at the end of the run, with
   variables that share a problem on one line.
-- New `mock_data_problems()` lists the problems from a run as a data frame.
+- New `mock_data_problems()` lists the problems from a run as a data frame. Each
+  has a fixed identifier in the `id` column, such as `range_unreadable`, so that
+  code can count or select problems without reading the messages.
 - `create_mock_data()` gains `log_file`, the path of an optional run file. It
   records the settings, seed, package versions, worksheet checksums and problems.
 - Garbage settings are checked before any data are generated: the proportions,

@@ -16,6 +16,8 @@ none. The columns are:
 \describe{
 \item{level}{\code{"error"} (the variable was not generated), \code{"warning"}
 (generated, but check it) or \code{"info"}.}
+\item{id}{A fixed name for the kind of problem, listed below. The other
+text may be reworded, so use \code{id} to count or select problems.}
 \item{where}{The variable, or \code{NA} if the problem is not about one.}
 \item{problem}{What is wrong.}
 \item{cause}{The likely cause, or \code{NA}.}
@@ -32,6 +34,35 @@ that stopped it.
 The records are stored as an attribute of the data frame. Subsetting and some
 other operations drop attributes, so read the records first.
 }
+\section{Identifiers}{
+
+\itemize{
+\item \code{range_unreadable}: No range can be read from \code{recStart}.
+\item \code{range_missing}: The worksheet has no row that could hold a range.
+\item \code{category_range_empty}: A range of categories holds no valid codes.
+\item \code{levels_missing}: A categorical variable has no valid categories.
+\item \code{missing_code_unlistable}: A range of missing codes cannot be listed as separate codes.
+\item \code{missing_code_rounded}: Decimal missing codes on an integer variable would be rounded.
+\item \code{number_unreadable}: A cell that should hold a number does not.
+\item \code{type_unsupported}: The variable type is missing or not supported.
+\item \code{setting_invalid}: Another setting of the variable is not valid, such as a proportion.
+\item \code{anchor_missing}: A survival date has no \code{anchor}.
+\item \code{dependency_skipped}: The variable needs another variable that was skipped.
+\item \code{source_name_missing}: \code{variableStart} does not name a source variable.
+\item \code{source_values_conflict}: Variables share a source but have no values in common.
+\item \code{source_values_unread}: A variable cannot read some values of the source it shares.
+\item \code{proportions_adjusted}: Proportions did not add to 1 and were adjusted.
+\item \code{formula_conflict}: The worksheet rows give different formulas.
+\item \code{distribution_unreadable}: The distribution could not be read, so uniform was used.
+\item \code{factor_converted}: A formula gave a factor, which was converted to its codes.
+\item \code{range_rarely_reached}: Few values of the distribution fall inside the range.
+\item \code{derived_left_out}: A derived variable was left for recodeflow to calculate.
+\item \code{source_shared}: The variable shares a source, so it has no column of its own.
+\item \code{legacy_generator}: The legacy generator was used.
+\item \code{other}: Any problem without an identifier of its own.
+}
+}
+
 \examples{
 variables <- data.frame(
   variable = c("age", "years"),
@@ -50,7 +81,9 @@ stopped <- tryCatch(
   create_mock_data("cycle1", variables, details, n = 5),
   error = identity
 )
-mock_data_problems(stopped)
+problems <- mock_data_problems(stopped)
+problems
+table(problems$id)
 
 }
 \seealso{

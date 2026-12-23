@@ -249,13 +249,12 @@
   }, character(1), USE.NAMES = FALSE)
 
   if (anyNA(source)) {
-    stop(
+    .stop_problem("source_name_missing", NA_character_, paste0(
       "variableStart names no source variable for: ",
       paste(harmonized[is.na(source)], collapse = ", "),
       ". Add '", database, "::<name>' or a default '[<name>]' to variableStart, ",
-      "or remove '", database, "' from databaseStart.",
-      call. = FALSE
-    )
+      "or remove '", database, "' from databaseStart."
+    ))
   }
   source[source == ""] <- harmonized[source == ""]
 
@@ -271,19 +270,18 @@
     pairs <- paste0(
       shared, " (", chosen, " and ", vapply(apart, paste, character(1), collapse = ", "), ")"
     )[lengths(apart) > 0]
-    stop(
+    .stop_problem("source_values_conflict", NA_character_, paste0(
       "Some variables share a source variable, so one column must serve them all: ",
       paste(pairs, collapse = "; "),
-      ". These have no values in common. Correct their recStart or variableStart entries.",
-      call. = FALSE
-    )
+      ". These have no values in common. Correct their recStart or variableStart entries."
+    ))
   }
   if (length(shared) > 0) {
     others <- vapply(shared, function(name) {
       paste(harmonized[dropped & source == name], collapse = ", ")
     }, character(1))
     .inform_problem(
-      harmonized[dropped],
+      "source_shared", harmonized[dropped],
       "shares its source variable with another variable, so it has no column of its own.",
       paste0(
         "Some variables share a source variable, so one column is returned for each source: ",
@@ -295,7 +293,7 @@
     unread <- choices[[i]]$unread
     for (variable in names(unread)) {
       .warn_problem(
-        variable,
+        "source_values_unread", variable,
         paste0(
           "cannot read some values of its source '", shared[i], "', which come from '",
           chosen[i], "'; ", .unread_outcome(variable, variable_details, database), "."

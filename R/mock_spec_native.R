@@ -133,7 +133,7 @@
     # Pathological truncation windows can make rejection sampling impractical;
     # keep generation bounded and tell the caller the tail came from uniform.
     .warn_problem(
-      variable_name,
+      "range_rarely_reached", variable_name,
       paste0(
         "could not fill all truncated-normal values by rejection sampling; ",
         "using uniform draws for the remaining values."

@@ -173,7 +173,7 @@ extract_proportions <- function(details_subset, variable_name = "variable") {
 
     if (abs(prop_sum - 1.0) > tolerance) {
       .warn_problem(
-        variable_name,
+        "proportions_adjusted", variable_name,
         paste0(
           "has proportions that sum to ", round(prop_sum, 4),
           " (expected 1.0). Auto-normalizing."

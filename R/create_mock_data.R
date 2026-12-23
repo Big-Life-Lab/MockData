@@ -488,7 +488,7 @@ create_mock_data <- function(databaseStart,
     variables <- variables[!variables$variable %in% earlier$problems$where, , drop = FALSE]
 
     .inform_problem(
-      NA_character_,
+      "legacy_generator", NA_character_,
       "The legacy generator was used because a variable needs a feature the v0.4 pipeline does not support.",
       paste0(
         "Falling back to the legacy generator for an unsupported v0.4 feature; ",
@@ -543,7 +543,7 @@ create_mock_data <- function(databaseStart,
 
     if (length(derived_vars) > 0) {
       .inform_problem(
-        derived_vars,
+        "derived_left_out", derived_vars,
         "is derived, so it was left out for recodeflow to calculate.",
         paste0("Excluding ", length(derived_vars), " derived variable(s): ",
                paste(derived_vars, collapse = ", ")),
@@ -603,9 +603,9 @@ create_mock_data <- function(databaseStart,
   # Failures are listed together after every variable has been tried. With
   # validate = FALSE they give a warning and never stop the run.
   failures <- earlier$problems
-  fail <- function(variable, text) {
+  fail <- function(variable, text, id) {
     skipped_vars <<- c(skipped_vars, variable)
-    failures <<- rbind(failures, .record_problems(.as_problem(simpleError(text), variable)))
+    failures <<- rbind(failures, .record_problems(.as_problem(simpleError(text), variable, id)))
   }
 
   # rType → generator dispatch map. Keys double as the supported-rTypes list.
@@ -633,7 +633,7 @@ create_mock_data <- function(databaseStart,
       fail(var_name, paste0(
         "Variable '", var_name, "' is missing rType column. ",
         "All metadata must use v0.2 schema with rType column."
-      ))
+      ), "type_unsupported")
       next
     }
 
@@ -647,7 +647,7 @@ create_mock_data <- function(databaseStart,
         "Unknown variable type '", var_type, "' for variable '", var_name,
         "'. Supported rType values: ",
         paste(names(generator_map), collapse = ", "), "."
-      ))
+      ), "type_unsupported")
       var_data <- NULL
     } else {
       # Dispatch to type-specific generator
@@ -663,7 +663,11 @@ create_mock_data <- function(databaseStart,
           seed = NULL  # Global seed already set
         )
       }, error = function(e) {
-        fail(var_name, paste0("Error generating variable '", var_name, "': ", conditionMessage(e)))
+        fail(
+          var_name,
+          paste0("Error generating variable '", var_name, "': ", conditionMessage(e)),
+          if (inherits(e, "mockdata_problem")) e$problem$id else "other"
+        )
         NULL
       })
     }

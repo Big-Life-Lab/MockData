@@ -67,12 +67,11 @@
 
   numeric_value <- suppressWarnings(as.numeric(value))
   if (is.na(numeric_value)) {
-    stop(
-      "Column '", name, "' for variable '",
-      .row_character(row, "variable", "<unknown>"),
-      "' must be numeric; got '", as.character(value), "'.",
-      call. = FALSE
-    )
+    variable <- .row_character(row, "variable", "<unknown>")
+    .stop_problem("number_unreadable", variable, paste0(
+      "Column '", name, "' for variable '", variable,
+      "' must be numeric; got '", as.character(value), "'."
+    ))
   }
 
   numeric_value
@@ -132,12 +131,10 @@
     return("continuous")
   }
 
-  stop(
-    "Variable '", .row_character(var_row, "variable", "<unknown>"),
-    "' has unsupported variableType/rType combination: variableType = '",
-    variable_type, "', rType = '", rtype, "'.",
-    call. = FALSE
-  )
+  .stop_problem("type_unsupported", .row_character(var_row, "variable", "<unknown>"), paste0(
+    "has unsupported variableType/rType combination: variableType = '",
+    variable_type, "', rType = '", rtype, "'."
+  ))
 }
 
 #' @noRd
@@ -200,7 +197,7 @@
   valid_rows <- .recodeflow_valid_rows(details)
   if (is.null(valid_rows) || nrow(valid_rows) == 0) {
     .stop_problem(
-      variable,
+      "range_missing", variable,
       "has no valid recodeflow detail rows for range extraction.",
       cause = if (is.null(details) || nrow(details) == 0) {
         "variable_details has no matching rows."
@@ -233,7 +230,7 @@
 
   found <- unique(as.character(valid_rows$recStart))
   .stop_problem(
-    variable,
+    "range_unreadable", variable,
     paste0("has no parseable ", kind, " range in recStart."),
     cause = paste0(
       "recStart is ", paste0("'", head(found, 3), "'", collapse = ", "),
@@ -295,21 +292,19 @@
     whole_codes <- is_integer && (rtype == "integer" || !grepl(".", code, fixed = TRUE))
     values <- if (whole_codes) as.character(parsed$values) else .decimal_range_codes(code)
     if (length(values) == 0) {
-      stop(
-        "Variable '", variable, "' has a range missing code '", code,
+      .stop_problem("missing_code_unlistable", variable, paste0(
+        "has a range missing code '", code,
         "' that cannot be listed as separate codes. Write it as a closed ",
         "range such as [997,999] or [999.7,999.9], with at most ",
-        .max_missing_codes, " decimal codes, or list each code on its own row.",
-        call. = FALSE
-      )
+        .max_missing_codes, " decimal codes, or list each code on its own row."
+      ))
     }
     if (!is_integer && rtype == "integer") {
-      stop(
-        "Variable '", variable, "' has decimal missing codes '", code,
+      .stop_problem("missing_code_rounded", variable, paste0(
+        "has decimal missing codes '", code,
         "', but its rType is integer, so they would be rounded. ",
-        "Use rType = \"double\", or write whole-number codes.",
-        call. = FALSE
-      )
+        "Use rType = \"double\", or write whole-number codes."
+      ))
     }
     expanded_codes <- c(expanded_codes, values)
     expanded_proportions <- c(
@@ -383,19 +378,17 @@
       return(category)
     }
     if (length(values) == 0) {
-      stop(
-        "Variable '", variable, "' has a category range '", category, "' with no ",
-        if (whole) "whole number" else "values", " inside it.",
-        call. = FALSE
-      )
+      .stop_problem("category_range_empty", variable, paste0(
+        "has a category range '", category, "' with no ",
+        if (whole) "whole number" else "values", " inside it."
+      ))
     }
     valid <- values[!values %in% missing_codes]
     if (length(valid) == 0) {
-      stop(
-        "Variable '", variable, "' has a category range '", category,
-        "' in which every code is also one of its missing codes.",
-        call. = FALSE
-      )
+      .stop_problem("category_range_empty", variable, paste0(
+        "has a category range '", category,
+        "' in which every code is also one of its missing codes."
+      ))
     }
     valid
   })
@@ -456,7 +449,7 @@
   # Warn if there are conflicting (distinct) mockFormula values
   if (length(unique(values)) > 1) {
     .warn_problem(
-      as.character(details$variable[1]),
+      "formula_conflict", as.character(details$variable[1]),
       paste0(
         "has conflicting mockFormula values across detail rows; using the first: '",
         trimws(values[1]), "'."
@@ -479,7 +472,7 @@
     extract_distribution_params(details),
     error = function(e) {
       .warn_problem(
-        .row_character(var_row, "variable", "<unknown>"),
+        "distribution_unreadable", .row_character(var_row, "variable", "<unknown>"),
         "has a distribution that could not be read from its details, so uniform was used.",
         cause = conditionMessage(e)
       )
@@ -555,7 +548,7 @@
   if (kind == "categorical") {
     proportions <- extract_proportions(details, variable_name = variable)
     if (length(proportions$categories) == 0) {
-      stop("Variable '", variable, "' has no valid categorical levels.", call. = FALSE)
+      .stop_problem("levels_missing", variable, "has no valid categorical levels.")
     }
     categorical_missing <- .expand_range_missing_codes(
       names(proportions$missing),
@@ -626,13 +619,12 @@
     is.na(.row_numeric(var_row, field))
   }, logical(1))]
   if (length(present) > 0) {
-    stop(
+    .stop_problem("anchor_missing", variable, paste0(
       "Date variable '", variable, "' has survival parameter(s) ",
       paste(present, collapse = ", "), " but no anchor. Add anchor = ",
       "\"<entry-date variable>\" to its variables row to generate it as a ",
-      "survival date, or remove the survival parameters.",
-      call. = FALSE
-    )
+      "survival date, or remove the survival parameters."
+    ))
   }
 
   source_format <- .row_character(var_row, "sourceFormat", "analysis")
@@ -685,8 +677,8 @@
 #' Every variable is tried before the function stops, and one error lists all
 #' those that cannot be generated, with variables that share a problem on one
 #' line. The error has class `mockdata_problems`. Its
-#' `problems` element is a data frame with one row per problem and the columns
-#' `level`, `where` (the variable), `problem`, `cause` and `action`.
+#' `problems` element is a data frame with one row per problem, described in
+#' [mock_data_problems()].
 #'
 #' The list covers what can be checked from the worksheets, one variable at a
 #' time: variable types, ranges, categories, missing codes, proportions,
@@ -816,7 +808,7 @@ mock_spec_from_recodeflow <- function(variables,
     removed <- intersect(variables$variable, derived)
     if (length(removed) > 0) {
       .inform_problem(
-        removed,
+        "derived_left_out", removed,
         "is derived, so it was left out for recodeflow to calculate.",
         paste0("Excluding derived recodeflow variable(s): ", paste(removed, collapse = ", "))
       )
@@ -839,7 +831,9 @@ mock_spec_from_recodeflow <- function(variables,
         spec_variable <- .recodeflow_to_spec_variable(var_row, details, databaseStart)
         invalid <- .validate_mock_spec_variable(spec_variable)
         if (length(invalid) > 0) {
-          problems[[i]] <<- .problem(name, .without_variable_name(invalid, name))
+          problems[[i]] <<- .problem(
+            "setting_invalid", name, .without_variable_name(invalid, name)
+          )
         }
         spec_variable
       },
@@ -901,7 +895,7 @@ mock_spec_from_recodeflow <- function(variables,
         if (length(names) == 1) ", which was skipped." else ", which were skipped."
       )
     }, character(1))
-    problems <- rbind(problems, .problem(kept[affected], reasons))
+    problems <- rbind(problems, .problem("dependency_skipped", kept[affected], reasons))
     spec_variables <- spec_variables[!affected]
   }
 }

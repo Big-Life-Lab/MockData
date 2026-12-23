@@ -1,9 +1,10 @@
 # ==============================================================================
 # Problem records
 # ==============================================================================
-# One problem is one row: how serious it is, where it is, what is wrong, the
-# likely cause and what to do. Error text is built from these rows, and the
-# rows travel with the error, so callers need not parse messages (#72).
+# One problem is one row: how serious it is, a fixed identifier for its kind,
+# where it is, what is wrong, the likely cause and what to do. Error text is
+# built from these rows, and the rows travel with the error, so callers need not
+# parse messages (#72).
 #
 # `problem` leaves out the variable name, so that variables with the same
 # problem can be counted and reported together.
@@ -12,11 +13,46 @@
 # person's row of data.
 # ==============================================================================
 
+# The kinds of problem. Code may depend on these names, so do not rename one:
+# change the wording of its messages instead. The help page is built from this
+# list, and a test checks that it matches the code.
+.problem_ids <- c(
+  range_unreadable = "No range can be read from `recStart`.",
+  range_missing = "The worksheet has no row that could hold a range.",
+  category_range_empty = "A range of categories holds no valid codes.",
+  levels_missing = "A categorical variable has no valid categories.",
+  missing_code_unlistable = "A range of missing codes cannot be listed as separate codes.",
+  missing_code_rounded = "Decimal missing codes on an integer variable would be rounded.",
+  number_unreadable = "A cell that should hold a number does not.",
+  type_unsupported = "The variable type is missing or not supported.",
+  setting_invalid = "Another setting of the variable is not valid, such as a proportion.",
+  anchor_missing = "A survival date has no `anchor`.",
+  dependency_skipped = "The variable needs another variable that was skipped.",
+  source_name_missing = "`variableStart` does not name a source variable.",
+  source_values_conflict = "Variables share a source but have no values in common.",
+  source_values_unread = "A variable cannot read some values of the source it shares.",
+  proportions_adjusted = "Proportions did not add to 1 and were adjusted.",
+  formula_conflict = "The worksheet rows give different formulas.",
+  distribution_unreadable = "The distribution could not be read, so uniform was used.",
+  factor_converted = "A formula gave a factor, which was converted to its codes.",
+  range_rarely_reached = "Few values of the distribution fall inside the range.",
+  derived_left_out = "A derived variable was left for recodeflow to calculate.",
+  source_shared = "The variable shares a source, so it has no column of its own.",
+  legacy_generator = "The legacy generator was used.",
+  other = "Any problem without an identifier of its own."
+)
+
 #' @noRd
-.problem <- function(where, problem, cause = NA_character_, action = NA_character_,
-                     level = "error") {
+# The list above as a list for the help page.
+.problem_id_items <- function() {
+  paste0("- `", names(.problem_ids), "`: ", .problem_ids, collapse = "\n")
+}
+
+#' @noRd
+.problem <- function(id, where, problem, cause = NA_character_,
+                     action = NA_character_, level = "error") {
   data.frame(
-    level = level, where = where, problem = problem, cause = cause,
+    level = level, id = id, where = where, problem = problem, cause = cause,
     action = action, stringsAsFactors = FALSE
   )
 }
@@ -32,21 +68,21 @@
 }
 
 #' @noRd
-.stop_problem <- function(where, problem, cause = NA_character_, action = NA_character_) {
-  stop(.problem_condition(.problem(where, problem, cause, action), "error"))
+.stop_problem <- function(id, where, problem, cause = NA_character_, action = NA_character_) {
+  stop(.problem_condition(.problem(id, where, problem, cause, action), "error"))
 }
 
 #' @noRd
-.warn_problem <- function(where, problem, cause = NA_character_, action = NA_character_) {
-  warning(.problem_condition(.problem(where, problem, cause, action, "warning"), "warning"))
+.warn_problem <- function(id, where, problem, cause = NA_character_, action = NA_character_) {
+  warning(.problem_condition(.problem(id, where, problem, cause, action, "warning"), "warning"))
 }
 
 #' @noRd
 # Record something the user should know that is not a fault. `text` is printed
 # as a message; with show = FALSE it is only recorded.
-.inform_problem <- function(where, problem, text, show = TRUE) {
+.inform_problem <- function(id, where, problem, text, show = TRUE) {
   condition <- .problem_condition(
-    .problem(where, problem, level = "info"), "message", paste0(text, "\n")
+    .problem(id, where, problem, level = "info"), "message", paste0(text, "\n")
   )
   if (show) message(condition) else signalCondition(condition)
   invisible(NULL)
@@ -63,8 +99,9 @@
 #' @noRd
 # The record for any error or warning. `where` is the variable being worked on.
 # If it is not known, the name is taken from text such as "Variable 'age' ...".
-# Text that does not name a known variable is marked as a failure of it.
-.as_problem <- function(condition, where = NULL) {
+# Text that does not name a known variable is marked as a failure of it. `id` is
+# for conditions that have no record.
+.as_problem <- function(condition, where = NULL, id = "other") {
   if (inherits(condition, "mockdata_problem")) {
     return(condition$problem)
   }
@@ -73,14 +110,14 @@
   if (is.null(where)) {
     pattern <- "^[^']*[Vv]ariable '([^']+)'.*$"
     if (!grepl(pattern, text)) {
-      return(.problem(NA_character_, text, level = level))
+      return(.problem(id, NA_character_, text, level = level))
     }
     where <- sub(pattern, "\\1", text)
   }
   if (!grepl(paste0("'", where, "'"), text, fixed = TRUE)) {
     text <- paste0("failed: ", text)
   }
-  .problem(where, .without_variable_name(text, where), level = level)
+  .problem(id, where, .without_variable_name(text, where), level = level)
 }
 
 #' @noRd
@@ -244,6 +281,8 @@
 #'   \describe{
 #'     \item{level}{`"error"` (the variable was not generated), `"warning"`
 #'       (generated, but check it) or `"info"`.}
+#'     \item{id}{A fixed name for the kind of problem, listed below. The other
+#'       text may be reworded, so use `id` to count or select problems.}
 #'     \item{where}{The variable, or `NA` if the problem is not about one.}
 #'     \item{problem}{What is wrong.}
 #'     \item{cause}{The likely cause, or `NA`.}
@@ -253,6 +292,9 @@
 #' @details
 #' The records are stored as an attribute of the data frame. Subsetting and some
 #' other operations drop attributes, so read the records first.
+#'
+#' @section Identifiers:
+#' `r .problem_id_items()`
 #'
 #' @examples
 #' variables <- data.frame(
@@ -272,7 +314,9 @@
 #'   create_mock_data("cycle1", variables, details, n = 5),
 #'   error = identity
 #' )
-#' mock_data_problems(stopped)
+#' problems <- mock_data_problems(stopped)
+#' problems
+#' table(problems$id)
 #'
 #' @family generators
 #' @seealso [create_mock_data()]
@@ -280,7 +324,7 @@
 mock_data_problems <- function(x) {
   if (is.data.frame(x)) {
     problems <- attr(x, "mockdata_problems", exact = TRUE)
-    return(problems %||% .problem("", "")[0, ])
+    return(problems %||% .problem("", "", "")[0, ])
   }
   if (inherits(x, "mockdata_problems")) {
     return(x$problems)

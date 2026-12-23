@@ -237,7 +237,7 @@ evaluate_mock_formulas <- function(data, spec, seed = NULL) {
 .coerce_formula_rtype <- function(values, rtype, variable_name) {
   if (is.factor(values) && rtype %in% c("double", "numeric", "integer")) {
     .warn_problem(
-      variable_name,
+      "factor_converted", variable_name,
       paste0(
         "formula produced a factor but rType is '", rtype,
         "'; coercing to its integer level codes."

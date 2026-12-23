@@ -19,15 +19,18 @@ Yulric left the points below for a later specification, and they are not in the 
 
 ## The shared record
 
-Each problem is one row with five columns.
+Each problem is one row with six columns.
 
 | Column | Example |
 |---|---|
 | `level` | `error` |
+| `id` | `range_unreadable` |
 | `where` | `years_a` |
 | `problem` | has no parseable continuous range in recStart. |
 | `cause` | recStart is 'copy'. |
 | `action` | Add a row with the range of valid values, such as [0,100]. |
+
+**A fixed identifier.** `id` names the kind of problem and does not change when a message is reworded, so code can count or select problems by it. Problems without an identifier of their own are given `other`. The help page of `mock_data_problems()` lists them all.
 
 The prototype uses three of Doug's six levels: `error`, `warning` and `info`. recodeflow would add columns for the database and the number of rows affected.
 
@@ -55,6 +58,6 @@ The MockData prototype also groups warnings at the end of the run, lets the user
 
 ## Questions for recodeflow
 
-1. Does the prototype suit `rec_with_table()`, in particular the five columns and stopping once?
+1. Does the prototype suit `rec_with_table()`, in particular the six columns and stopping once?
 2. Should `variable_details` gain `log_type` and `log_message` columns, as Doug suggested in pull request 50? We suggest waiting until step 2.
 3. recodeflow could use rlang for this, while MockData stays with base R. Is that acceptable if the record is the same?

@@ -161,7 +161,7 @@
       .write_record(header, connection)
       for (i in seq_len(NROW(problems))) {
         record <- lapply(problems[i, ], clean)
-        names(record) <- c("Level", "Where", "Problem", "Cause", "Action")
+        names(record) <- paste0(toupper(substring(names(record), 1, 1)), substring(names(record), 2))
         writeLines("", connection)
         .write_record(record, connection)
       }

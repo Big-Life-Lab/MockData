@@ -67,8 +67,8 @@ appear in the adapter input and fail or be handled by later formula support.
 Every variable is tried before the function stops, and one error lists all
 those that cannot be generated, with variables that share a problem on one
 line. The error has class \code{mockdata_problems}. Its
-\code{problems} element is a data frame with one row per problem and the columns
-\code{level}, \code{where} (the variable), \code{problem}, \code{cause} and \code{action}.
+\code{problems} element is a data frame with one row per problem, described in
+\code{\link[=mock_data_problems]{mock_data_problems()}}.
 
 The list covers what can be checked from the worksheets, one variable at a
 time: variable types, ranges, categories, missing codes, proportions,
