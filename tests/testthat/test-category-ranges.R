@@ -89,6 +89,33 @@ test_that("whole numbers are found at the open, decimal and unbounded ends of a 
   expect_equal(.category_range_codes("(0,101)"), as.character(1:100))
 })
 
+test_that("whole numbers just outside a decimal end are not used", {
+  expect_equal(.category_range_codes("[0.000001,0.999999]", TRUE), character(0))
+  expect_equal(.category_range_codes("[1.0000001,2.9999999]", TRUE), "2")
+  expect_equal(.category_range_codes("(-0.0000001,1.0000001)", TRUE), c("0", "1"))
+})
+
+test_that("large codes are written in full", {
+  expect_equal(.category_range_codes("[99999,100001]"), c("99999", "100000", "100001"))
+})
+
+test_that("every code is inside its range, however the range is written", {
+  ends <- c("0", "0.000001", "0.07", "0.29", "0.57", "1", "1.1", "1.9999999", "2.3", "4.35", "101")
+  for (low in ends) for (high in ends) for (left in c("[", "(")) for (right in c("]", ")")) for (whole in c(TRUE, FALSE)) {
+    a <- as.numeric(low)
+    b <- as.numeric(high)
+    codes <- as.numeric(.category_range_codes(paste0(left, low, ",", high, right), whole))
+    inside <- (if (left == "[") codes >= a else codes > a) & (if (right == "]") codes <= b else codes < b)
+    if (!all(inside)) fail(paste0(left, low, ",", high, right, " gave ", codes[!inside][1]))
+    if (whole) {
+      every <- seq(0, 101)
+      every <- every[(if (left == "[") every >= a else every > a) & (if (right == "]") every <= b else every < b)]
+      if (length(every) <= 100 && !setequal(codes, every)) fail(paste0(left, low, ",", high, right, " is missing codes"))
+    }
+  }
+  succeed()
+})
+
 test_that("a category range without values stops", {
   expect_error(category_spec("(3,3)"), "'a'.*'\\(3,3\\)'.*no values")
   expect_error(category_spec("[5,3]"), "no values")
