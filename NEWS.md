@@ -26,6 +26,15 @@
   code can count or select problems without reading the messages.
 - `create_mock_data()` gains `log_file`, the path of an optional run file. It
   records the settings, seed, package versions, worksheet checksums and problems.
+- `mock_spec_survival()` gains `risk`, the name of a column that holds each person's
+  risk of the event within `risk_period` whole days. The dates then follow a known model,
+  so you can check that your code recovers it. `rate_ratio` plants a known error in
+  a group, and `end_date` ends observation for everyone. Survival dates drawn
+  within a window can use `end_date` too. These settings are not yet read from
+  worksheets. (#73)
+- New `draw_within_group()` adds a detailed value that agrees with a group already
+  in the data, such as an age within "30 to 34". Values can be equally likely or
+  follow weights, which may depend on other columns. (#74)
 - Garbage settings are checked before any data are generated: the proportions,
   alone and together, whether the range can be read and is in order, and whether
   it holds a value that suits the variable. Direct `mock_spec()` calls are

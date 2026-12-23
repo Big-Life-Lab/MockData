@@ -105,7 +105,8 @@ test_that("native output is independent of ambient normal.kind and sample.kind",
 test_that("stage indices are frozen (renumbering would shift seeded output)", {
   expect_identical(
     MockData:::.MOCK_STAGES,
-    c(baseline = 0L, postprocess = 1L, formula = 2L, correlate = 3L, survival = 4L)
+    c(baseline = 0L, postprocess = 1L, formula = 2L, correlate = 3L, survival = 4L,
+      within_group = 5L)
   )
 })
 
