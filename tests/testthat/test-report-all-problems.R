@@ -194,3 +194,55 @@ test_that("garbage proportions and bounds that cannot work are listed", {
   expect_match(problems$problem[3], "garbage range")
   expect_match(problems$problem[4], "needs a proportion from 0 to 1")
 })
+
+test_that("output types that cannot be generated are listed together", {
+  variables <- problem_variables(
+    c("age", "a", "b", "sex", "day"), c("Continuous", "Continuous", "Continuous", "Categorical", "Date")
+  )
+  variables$rType <- c("double", "complex", "raw", "complex", "date")
+  details <- problem_details(
+    variables$variable, c("[1,8]", "[1,8]", "[1,8]", "1", "[2001-01-01,2001-12-31]")
+  )
+  problems <- catch_problems(
+    create_mock_data("cycle1", variables, details, n = 5, seed = 1)
+  )$problems
+
+  expect_equal(problems$where, c("a", "b", "sex"))
+  expect_match(problems$problem[1], "has rType 'complex'.*continuous.*integer, double, numeric")
+  expect_match(problems$problem[3], "has rType 'complex'.*categorical.*factor")
+})
+
+test_that("categories that do not suit the output type are listed", {
+  variables <- problem_variables(c("a", "b", "c", "fine"), "Categorical")
+  variables$rType <- c("integer", "double", "logical", "integer")
+  details <- problem_details(rep(variables$variable, each = 2), c("1", "A", "2", "B", "0", "5", "1", "2"), "1")
+  problems <- catch_problems(mock_spec_from_recodeflow(variables, details))$problems
+
+  expect_equal(problems$where, c("a", "b", "c"))
+  expect_match(problems$problem, "categories that do not suit its rType")
+  expect_match(problems$problem[1], "'A'")
+})
+
+test_that("a garbage range that holds no value is listed, and reversed limits are explained", {
+  variables <- garbage_variables(c("a", "b", "c", "d"), 0.7, c("(1,2)", "[10,10)", "[3,1]", "(1,2)"))
+  variables$rType <- c("integer", "integer", "integer", "double")
+  problems <- catch_problems(mock_spec_from_recodeflow(
+    variables, problem_details(variables$variable, "[10,99]")
+  ))$problems
+
+  expect_equal(problems$where, c("a", "b", "c"))
+  expect_match(problems$problem[1], "garbage range '\\(1,2\\)' with no whole number inside it")
+  expect_match(problems$problem[2], "no whole number inside it")
+  expect_match(problems$problem[3], "lower limit followed by a higher one")
+})
+
+test_that("garbage values stay inside the open ends of a range", {
+  variables <- garbage_variables(c("a", "b"), 0.9, c("(1,3)", "[1.5,3.5)"))
+  variables$rType <- "integer"
+  data <- create_mock_data(
+    "cycle1", variables, problem_details(c("a", "b"), "[10,99]"), n = 500, seed = 1
+  )
+
+  expect_equal(unique(data$a[data$a < 10]), 2L)
+  expect_setequal(data$b[data$b < 10], 2:3)
+})

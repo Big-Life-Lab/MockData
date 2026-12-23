@@ -152,6 +152,11 @@
 }
 
 #' @noRd
+.garbage_is_whole <- function(variable) {
+  variable$type == "categorical" || variable$rtype == "integer"
+}
+
+#' @noRd
 .generate_garbage_for_rule <- function(rule, variable, n) {
   if (n == 0) {
     return(vector(mode = "character", length = 0))
@@ -167,7 +172,8 @@
   }
 
   if (identical(parsed$type, "date")) {
-    date_values <- seq(parsed$min, parsed$max, by = "day")
+    limits <- .limits_inside(parsed, whole = TRUE)
+    date_values <- as.Date(seq(limits[1], limits[2]), origin = "1970-01-01")
     return(.sample_values(date_values, n, replace = TRUE))
   }
 
@@ -176,8 +182,9 @@
   }
 
   values <- stats::runif(n, parsed$min, parsed$max)
-  if (variable$type == "categorical" || variable$rtype == "integer") {
-    values <- round(values)
+  if (.garbage_is_whole(variable)) {
+    limits <- .limits_inside(parsed, whole = TRUE)
+    values <- pmin(pmax(round(values), limits[1]), limits[2])
   }
 
   values
