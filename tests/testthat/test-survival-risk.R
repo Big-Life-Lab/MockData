@@ -121,3 +121,20 @@ test_that("an end date also applies to dates drawn within a window", {
   expect_true(anyNA(out$death))
   expect_lte(max(out$death, na.rm = TRUE), as.Date("2010-12-31"))
 })
+
+test_that("the risk period is a whole number of days, and the anchor's day is day zero", {
+  one <- function(period) {
+    mock_spec(
+      mock_spec_date("interview", range = as.Date(c("2005-01-01", "2005-12-31"))),
+      mock_spec_survival("death", anchor = "interview", risk = "risk_5y", risk_period = period)
+    )
+  }
+  expect_error(one(1.5), "risk_period.*whole number")
+  expect_error(one(5 * 365.25), "risk_period.*whole number")
+  n <- 100000
+  for (period in c(1, 2)) {
+    out <- generate_survival_dates(people(n, 0.5), one(period), seed = 1)
+    day <- as.numeric(out$death - out$interview)
+    expect_lt(abs(mean(!is.na(day) & day < period) - 0.5), 4 * sqrt(0.25 / n))
+  }
+})

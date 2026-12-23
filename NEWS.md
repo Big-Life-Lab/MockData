@@ -27,7 +27,7 @@
 - `create_mock_data()` gains `log_file`, the path of an optional run file. It
   records the settings, seed, package versions, worksheet checksums and problems.
 - `mock_spec_survival()` gains `risk`, the name of a column that holds each person's
-  risk of the event within `risk_period` days. The dates then follow a known model,
+  risk of the event within `risk_period` whole days. The dates then follow a known model,
   so you can check that your code recovers it. `rate_ratio` plants a known error in
   a group, and `end_date` ends observation for everyone. Survival dates drawn
   within a window can use `end_date` too. These settings are not yet read from
