@@ -7,8 +7,9 @@
   `recodeflow::rec_with_table()` can recode the mock data. Numeric codes are
   returned as numbers and not as factors. When variables share a source, the
   values come from the one that covers the most of the codes they list. A
-  warning names any variable that cannot read some of the values, and it is an
-  error if two of them have no values in common. The default is `"harmonized"`.
+  warning names any variable that cannot read some of the values, and any
+  worksheet rows that the column never reaches. It is an error if two of them
+  have no valid values in common. The default is `"harmonized"`.
   (#67)
 - `create_mock_data()` and `mock_spec_from_recodeflow()` now try every variable
   before stopping. One error lists all the variables that cannot be generated,
@@ -26,11 +27,16 @@
   records the settings, seed, package versions, worksheet checksums and problems.
 - Garbage settings are checked before any data are generated: the proportions,
   alone and together, whether the range can be read and is in order, and whether
-  it suits the variable. Direct `mock_spec()` calls are checked too. A negative
-  proportion without a range used to be ignored and is now an error. (#72)
+  it holds a value that suits the variable. Direct `mock_spec()` calls are
+  checked too. A negative proportion without a range used to be ignored and is
+  now an error. (#72)
+- An `rType` that the variable cannot have, and categories that do not suit it,
+  are also found before any data are generated. (#72)
 
 ## Bug fixes
 
+- Garbage values for whole numbers and dates stay inside a range with open ends.
+  `[200,300)` could give 300. Seeded garbage values may change for such ranges.
 - Category ranges, such as `[3,5]` or `[3,6)`, now give separate codes. The text
   of the range used to be written into the data. Seeded values change for
   variables with such ranges. A range with no codes inside it, such as `(3,3)`,

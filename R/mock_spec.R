@@ -960,6 +960,67 @@ print.mock_spec_validation_result <- function(x, ...) {
   errors
 }
 
+# The output types that the generators can return for each type of variable.
+# Formula and survival variables have checks of their own.
+.mock_spec_rtypes <- list(
+  continuous = c("integer", "double", "numeric"),
+  categorical = c("factor", "character", "integer", "double", "numeric", "logical"),
+  date = c("date", "character")
+)
+
+#' @noRd
+# An output type, or categories, that would stop the generator. It works on one
+# variable at a time, so they are checked here for one error to list them all.
+.validate_rtype <- function(variable) {
+  allowed <- .mock_spec_rtypes[[variable$type]]
+  label <- paste0("Variable '", variable$name, "' ")
+  if (is.null(allowed)) {
+    return(character(0))
+  }
+  if (!variable$rtype %in% allowed) {
+    return(paste0(
+      label, "has rType '", variable$rtype, "', which a ", variable$type,
+      " variable cannot use. Use one of: ", paste(allowed, collapse = ", "), "."
+    ))
+  }
+  if (variable$type != "categorical" || variable$rtype %in% c("factor", "character")) {
+    return(character(0))
+  }
+  # Only categories that can be drawn matter.
+  levels <- as.character(variable$levels)
+  if (length(variable$proportions) == length(levels)) {
+    levels <- levels[!variable$proportions %in% 0]
+  }
+  suits <- if (variable$rtype == "logical") {
+    levels %in% c("TRUE", "FALSE", "true", "false", "1", "0")
+  } else {
+    !is.na(suppressWarnings(as.numeric(levels)))
+  }
+  if (all(suits)) {
+    return(character(0))
+  }
+  paste0(
+    label, "has categories that do not suit its rType '", variable$rtype, "', such as '",
+    levels[!suits][1], "'. Use rType = \"factor\", or correct the categories."
+  )
+}
+
+#' @noRd
+# The lowest and highest value inside a range, or NULL if it holds none. Whole
+# numbers and dates leave out an open end by moving one step inside it.
+.limits_inside <- function(parsed, whole) {
+  limits <- as.numeric(c(parsed$min, parsed$max))
+  closed <- c(parsed$min_inclusive %||% TRUE, parsed$max_inclusive %||% TRUE)
+  if (whole) {
+    limits <- c(
+      if (closed[1]) ceiling(limits[1]) else floor(limits[1]) + 1,
+      if (closed[2]) floor(limits[2]) else ceiling(limits[2]) - 1
+    )
+    closed <- TRUE
+  }
+  if (limits[1] > limits[2] || (limits[1] == limits[2] && !all(closed))) NULL else limits
+}
+
 #' @noRd
 # Garbage settings that would stop post-processing, which works on one variable
 # at a time. Checked here so that one error can list them all. A rule with no
@@ -984,7 +1045,7 @@ print.mock_spec_validation_result <- function(x, ...) {
     if (is.null(range) || is.na(range) || trimws(range) == "") {
       return(paste0(label, "garbage rule '", name, "' is missing a range."))
     }
-    parsed <- parse_range_notation(range)
+    parsed <- parse_range_notation(range, expand_integers = FALSE)
     if (is.null(parsed$min) || is.null(parsed$max)) {
       return(paste0(
         label, "has a garbage range that cannot be read: '", range,
@@ -1004,6 +1065,13 @@ print.mock_spec_validation_result <- function(x, ...) {
     }
     if (variable$rtype %in% c("integer", "double", "numeric") && is_date) {
       return(paste0(label, "is a number, but its garbage range '", range, "' is in dates."))
+    }
+    whole <- .garbage_is_whole(variable)
+    if (is.null(.limits_inside(parsed, whole || is_date))) {
+      return(paste0(
+        label, "has a garbage range '", range, "' with no ",
+        if (is_date) "date" else if (whole) "whole number" else "value", " inside it."
+      ))
     }
     NULL
   }))
@@ -1056,6 +1124,7 @@ print.mock_spec_validation_result <- function(x, ...) {
 
   errors <- c(errors, .validate_missing_spec(variable))
   errors <- c(errors, .validate_garbage_rules(variable))
+  errors <- c(errors, .validate_rtype(variable))
   errors <- c(errors, .validate_provenance(
     variable$provenance,
     paste0("Variable '", variable$name, "'")

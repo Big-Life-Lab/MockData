@@ -128,8 +128,9 @@
 #' specifications and not the generated values, so the choice does not depend on
 #' the seed or on `n`.
 #' @return A list: the chosen `variable`; `unread`, a named list of example
-#'   values that each other variable cannot read; and `apart`, the variables that
-#'   can read none of them.
+#'   values that each other variable cannot read; `apart`, the variables with no
+#'   valid row that reads any of them; and `unreached`, a named list of the valid
+#'   rows of each variable that read none of them.
 #' @noRd
 .choose_source_variable <- function(sharing, specs, variable_details, database) {
   if (!"databaseStart" %in% names(variable_details)) {
@@ -137,7 +138,8 @@
   }
   rows <- lapply(stats::setNames(sharing, sharing), function(variable) {
     details <- .filter_recodeflow_details(variable_details, variable, database)
-    is_missing <- grepl("^NA::", details$recEnd)
+    # recEnd is optional. Without it, no row is a missing code.
+    is_missing <- startsWith(as.character(details$recEnd %||% rep("", nrow(details))), "NA::") %in% TRUE
     list(
       valid = .source_rows(details[!is_missing, , drop = FALSE]),
       missing = .source_rows(details[is_missing, , drop = FALSE])
@@ -165,13 +167,19 @@
       values[rowSums(.rows_reading(values, c(other$valid, other$missing))) == 0]
     })
     share <- if (length(values) > 0) lengths(unread) / length(values) else numeric(0)
+    unreached <- if (length(values) > 0) {
+      lapply(rows, function(row) row$valid[colSums(.rows_reading(values, row$valid)) == 0])
+    }
     list(
       reached = reach(values, "valid"),
       unread_share = if (length(share) > 0) mean(share) else 0,
       missing = reach(spec$missing_codes[spec$missing_proportions > 0], "missing"),
       continuous = identical(spec$type, "continuous"),
       unread = unread[lengths(unread) > 0],
-      apart = names(share)[share == 1]
+      unreached = unreached[lengths(unreached) > 0],
+      apart = names(share)[vapply(names(share), function(name) {
+        length(unreached[[name]]) == length(rows[[name]]$valid)
+      }, logical(1))]
     )
   })
 
@@ -181,7 +189,7 @@
     -round(value("missing"), 6), -value("continuous"),
     match(sharing, variable_details$variable)
   )[1]
-  c(list(variable = sharing[best]), candidates[[best]][c("unread", "apart")])
+  c(list(variable = sharing[best]), candidates[[best]][c("unread", "unreached", "apart")])
 }
 
 #' What recodeflow does with a source value that no row reads
@@ -301,6 +309,18 @@
         cause = paste0("They include ", paste(head(unread[[variable]], 3), collapse = ", "), ".")
       )
     }
+  }
+
+  for (i in which(lengths(lapply(choices, `[[`, "unreached")) > 0)) {
+    unreached <- choices[[i]]$unreached
+    warning(
+      "Source '", shared[i], "' comes from '", chosen[i], "', so it never holds some values ",
+      "that the worksheet lists: ",
+      paste0("'", names(unreached), "' (", vapply(unreached, paste, character(1), collapse = ", "), ")",
+             collapse = "; "),
+      ". Check that these definitions belong to the same survey cycle.",
+      call. = FALSE
+    )
   }
 
   diagnostics <- attr(data, "mockdata_diagnostics", exact = TRUE)

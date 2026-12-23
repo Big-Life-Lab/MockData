@@ -207,6 +207,33 @@ test_that("variables that can read none of each other's values are an error", {
   )
 })
 
+test_that("a conflict is found without a recEnd column", {
+  md <- shared_metadata(years = "[100,200]", group = c("1", "2", "3"))
+  md$details <- md$details[!grepl("^NA::", md$details$recEnd), ]
+  md$details$recEnd <- md$details$proportion <- NULL
+  expect_error(suppressMessages(generate_source(md)), "AGE_FIRST.*no values in common")
+})
+
+test_that("a valid code that the other variable reads as missing is not in common", {
+  md <- shared_metadata(years = "2", group = "1")
+  md$details$recStart <- c("1", "2", "2", "1")
+  expect_error(suppressMessages(generate_source(md)), "AGE_FIRST.*no values in common")
+})
+
+test_that("worksheet rows that the source column cannot reach give a warning", {
+  # Each lists a code that the other lacks, so no choice can reach every row.
+  md <- shared_metadata(years = "1", group = c("1", "2", "3"))
+  md$variables$variableType <- "Categorical"
+  md$variables$rType <- "factor"
+  md$details$recStart <- c("1", "2", "3", "99", "1", "99")
+  md$details <- rbind(md$details, transform(md$details[5, ], recStart = "7", recEnd = "4"))
+  expect_warning(
+    data <- suppressMessages(generate_source(md, n = 500)),
+    "AGE_FIRST.*never holds.*'years' \\(7\\)"
+  )
+  expect_false(7 %in% data$AGE_FIRST)
+})
+
 test_that("the column type comes from the allowed codes and not from the draw", {
   md <- source_metadata()
   md$variables <- md$variables[1, ]

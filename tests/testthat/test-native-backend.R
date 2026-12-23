@@ -202,15 +202,9 @@ test_that("generate_mock_data_native warns on truncated normal fallback", {
   expect_true(all(result$age >= 0 & result$age <= 1))
 })
 
-test_that("generate_mock_data_native rejects lossy categorical coercion", {
-  spec <- mock_categorical(
-    "smoking",
-    levels = c("never", "former", "current"),
-    rtype = "integer"
-  )
-
+test_that("lossy categorical coercion is rejected before any data are generated", {
   expect_error(
-    generate_mock_data_native(spec, n = 10, seed = 1),
-    "integer-like levels"
+    mock_categorical("smoking", levels = c("never", "former", "current"), rtype = "integer"),
+    "'smoking' has categories that do not suit its rType 'integer', such as 'never'"
   )
 })

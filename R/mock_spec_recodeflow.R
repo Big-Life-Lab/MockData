@@ -323,7 +323,8 @@
 # precision written, or whole numbers if `whole` is TRUE. A range with more
 # codes than the limit gives evenly spaced ones, and an unbounded range gives
 # the code at its finite end. Text that is not a numeric range is returned as it
-# is. A range with nothing inside it gives character(0).
+# is. A range with nothing inside it gives character(0). Open ends are left out
+# before the limit is applied, so that the limit cannot remove other codes.
 .category_range_codes <- function(code, whole = FALSE) {
   number <- "(-?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+|[Ii]nf))"
   pattern <- paste0("^([[(])\\s*", number, "\\s*[,;]\\s*", number, "\\s*([])])$")
@@ -338,40 +339,35 @@
   }
   digits <- max(nchar(sub("^[^.]*\\.?", "", parts[3:4][is.finite(ends)])))
   if (whole) digits <- 0
-  if (is.infinite(ends[1])) {
-    ends[1] <- ends[2] - 10^-digits * open[2]
-    open[1] <- FALSE
-  } else if (is.infinite(ends[2])) {
-    ends[2] <- ends[1] + 10^-digits * open[1]
-    open[2] <- FALSE
-  }
 
   # "(3,4)" has no whole number inside it, so try finer steps if allowed.
   for (places in if (whole) 0 else digits + 0:2) {
     units <- c(ceiling(ends[1] * 10^places - 1e-6), floor(ends[2] * 10^places + 1e-6))
+    on_end <- is.finite(ends) & round(units / 10^places, places) == ends
+    units <- units + c(1, -1) * (open & on_end)
+    if (is.infinite(ends[1])) units[1] <- units[2]
+    if (is.infinite(ends[2])) units[2] <- units[1]
     if (units[1] > units[2]) next
     steps <- if (units[2] - units[1] < .max_category_codes) {
       seq(units[1], units[2])
     } else {
       round(seq(units[1], units[2], length.out = .max_category_codes))
     }
-    codes <- unique(as.character(round(steps / 10^places, places)))
-    values <- as.numeric(codes)
-    inside <- (values > ends[1] | (!open[1] & values == ends[1])) &
-      (values < ends[2] | (!open[2] & values == ends[2]))
-    if (any(inside)) {
-      return(codes[inside])
-    }
+    return(unique(as.character(round(steps / 10^places, places))))
   }
   character(0)
 }
 
 #' @noRd
 # Replace category ranges by their codes (#68). Each row's proportion is shared
-# equally among its codes. A missing code inside a range is not a valid code.
+# equally among its codes. A missing code inside a range is not a valid code. If
+# every code is a number, they are compared as numbers, so "2.0" is the code "2".
 .expand_category_codes <- function(categories, proportions, missing_codes, variable, rtype) {
   categories <- trimws(as.character(categories))
   whole <- rtype == "integer"
+  is_range <- !vapply(categories, function(category) {
+    identical(.category_range_codes(category, whole), category)
+  }, logical(1))
   codes <- lapply(categories, function(category) {
     values <- .category_range_codes(category, whole)
     if (identical(values, category)) {
@@ -383,7 +379,12 @@
         if (whole) "whole number" else "values", " inside it."
       ))
     }
-    valid <- values[!values %in% missing_codes]
+    numbers <- suppressWarnings(as.numeric(c(categories[!is_range], missing_codes)))
+    valid <- if (anyNA(numbers)) {
+      values[!values %in% missing_codes]
+    } else {
+      values[!as.numeric(values) %in% as.numeric(missing_codes)]
+    }
     if (length(valid) == 0) {
       .stop_problem("category_range_empty", variable, paste0(
         "has a category range '", category,
