@@ -225,35 +225,75 @@
   stop("Variable '", variable, "' has no parseable ", kind, " range in recStart.", call. = FALSE)
 }
 
+# Largest number of codes that one decimal range may expand to.
+.max_missing_codes <- 1000
+
 #' @noRd
-.expand_range_missing_codes <- function(codes, proportions, variable) {
-  # #58: recodeflow writes grouped missing codes in range notation, e.g.
-  # "[997,999]" for don't know / refusal / not stated. Expand an integer range
-  # into its individual codes, splitting the row's proportion equally (the
-  # legacy generators draw uniformly within the range). Any other bracketed
-  # code cannot be inserted as a value, so fail naming the variable rather
-  # than writing the literal string into the data.
+# The codes in a closed decimal range, at the precision written: "[99.7,99.9]"
+# gives 99.7, 99.8 and 99.9. Counting in whole units and rounding avoids
+# floating-point error. Returns NULL if the codes cannot be listed.
+.decimal_range_codes <- function(code) {
+  ends <- trimws(strsplit(gsub("^\\[|\\]$", "", code), "[,;]")[[1]])
+  if (!grepl("^\\[.*\\]$", code) || length(ends) != 2 ||
+      !all(grepl("^-?[0-9]+(\\.[0-9]+)?$", ends))) {
+    return(NULL)
+  }
+  digits <- max(nchar(sub("^[^.]*\\.?", "", ends)))
+  units <- round(as.numeric(ends) * 10^digits)
+  if (units[2] < units[1] || units[2] - units[1] >= .max_missing_codes) {
+    return(NULL)
+  }
+  as.character(round(seq(units[1], units[2]) / 10^digits, digits))
+}
+
+#' @noRd
+.expand_range_missing_codes <- function(codes, proportions, variable, rtype = "double") {
+  # #58, #69: recodeflow writes grouped missing codes in range notation, e.g.
+  # "[997,999]" or "[999.97,999.99]" for don't know / refusal / not stated.
+  # Expand the range into its individual codes, splitting the row's proportion
+  # equally (the legacy generators draw uniformly within the range). Any other
+  # bracketed code cannot be inserted as a value, so fail naming the variable
+  # rather than writing the literal string into the data.
   codes <- as.character(codes)
+  stop_decimal <- function(code) {
+    stop(
+      "Variable '", variable, "' has decimal missing codes '", code,
+      "', but its rType is integer, so they would be rounded. ",
+      "Use rType = \"double\", or write whole-number codes.",
+      call. = FALSE
+    )
+  }
   expanded_codes <- character(0)
   expanded_proportions <- numeric(0)
   for (i in seq_along(codes)) {
     code <- trimws(codes[i])
     if (!startsWith(code, "[") && !startsWith(code, "(")) {
+      number <- suppressWarnings(as.numeric(code))
+      if (rtype == "integer" && !is.na(number) && number != trunc(number)) {
+        stop_decimal(code)
+      }
       expanded_codes <- c(expanded_codes, code)
       expanded_proportions <- c(expanded_proportions, proportions[i])
       next
     }
     parsed <- parse_range_notation(code)
-    if (is.null(parsed) || !identical(parsed$type, "integer") ||
-        length(parsed$values) == 0) {
+    is_integer <- !is.null(parsed) && identical(parsed$type, "integer")
+    # "[997.0,999.0]" parses as whole numbers, but it was written in tenths. An
+    # integer variable cannot hold tenths, so it keeps the whole numbers.
+    whole_codes <- is_integer && (rtype == "integer" || !grepl(".", code, fixed = TRUE))
+    values <- if (whole_codes) as.character(parsed$values) else .decimal_range_codes(code)
+    if (length(values) == 0) {
       stop(
         "Variable '", variable, "' has a range missing code '", code,
-        "' that is not an integer range. Write it as an integer range such ",
-        "as [997,999], or list each code on its own row.",
+        "' that cannot be listed as separate codes. Write it as a closed ",
+        "range such as [997,999] or [999.7,999.9], with at most ",
+        .max_missing_codes, " decimal codes, or list each code on its own row.",
         call. = FALSE
       )
     }
-    values <- as.character(parsed$values)
+    if (!is_integer && rtype == "integer") {
+      stop_decimal(code)
+    }
     expanded_codes <- c(expanded_codes, values)
     expanded_proportions <- c(
       expanded_proportions,
@@ -263,8 +303,98 @@
   list(codes = expanded_codes, proportions = expanded_proportions)
 }
 
+# Largest number of codes drawn from one category range.
+.max_category_codes <- 100
+
 #' @noRd
-.recodeflow_missing <- function(details, variable = "<unknown>") {
+# Codes inside a category range such as "[3,5]", "[3,6)" or "[0.5,1.5)", at the
+# precision written, or whole numbers if `whole` is TRUE. A range with more
+# codes than the limit gives evenly spaced ones, and an unbounded range gives
+# the code at its finite end. Text that is not a numeric range is returned as it
+# is. A range with nothing inside it gives character(0). Open ends are left out
+# before the limit is applied, so that the limit cannot remove other codes.
+.category_range_codes <- function(code, whole = FALSE) {
+  number <- "(-?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+|[Ii]nf))"
+  pattern <- paste0("^([[(])\\s*", number, "\\s*[,;]\\s*", number, "\\s*([])])$")
+  parts <- regmatches(code, regexec(pattern, code, perl = TRUE))[[1]]
+  if (length(parts) == 0) {
+    return(code)
+  }
+  ends <- as.numeric(parts[3:4])
+  open <- c(parts[2] == "(", parts[5] == ")")
+  if (all(is.infinite(ends)) || ends[2] < ends[1] || (ends[1] == ends[2] && any(open))) {
+    return(character(0))
+  }
+  digits <- max(nchar(sub("^[^.]*\\.?", "", parts[3:4][is.finite(ends)])))
+
+  # "(3,4)" has no whole number inside it, so try finer steps if allowed.
+  for (places in if (whole) 0 else digits + 0:2) {
+    # The ends are written with `digits` decimals, so they are a whole number of
+    # steps. round() removes the error in products such as 0.07 * 100.
+    steps_to_ends <- if (whole) ends else round(ends * 10^places)
+    units <- c(ceiling(steps_to_ends[1]), floor(steps_to_ends[2]))
+    units <- units + c(1, -1) * (open & units == steps_to_ends)
+    if (is.infinite(ends[1])) units[1] <- units[2]
+    if (is.infinite(ends[2])) units[2] <- units[1]
+    if (units[1] > units[2]) next
+    steps <- if (units[2] - units[1] < .max_category_codes) {
+      seq(units[1], units[2])
+    } else {
+      round(seq(units[1], units[2], length.out = .max_category_codes))
+    }
+    return(unique(formatC(steps / 10^places, format = "f", digits = places, drop0trailing = TRUE)))
+  }
+  character(0)
+}
+
+#' @noRd
+# Replace category ranges by their codes (#68). Each row's proportion is shared
+# equally among its codes. A missing code inside a range is not a valid code. If
+# every code is a number, they are compared as numbers, so "2.0" is the code "2".
+.expand_category_codes <- function(categories, proportions, missing_codes, variable, rtype) {
+  categories <- trimws(as.character(categories))
+  whole <- rtype == "integer"
+  is_range <- !vapply(categories, function(category) {
+    identical(.category_range_codes(category, whole), category)
+  }, logical(1))
+  codes <- lapply(categories, function(category) {
+    values <- .category_range_codes(category, whole)
+    if (identical(values, category)) {
+      return(category)
+    }
+    if (length(values) == 0) {
+      stop(
+        "Variable '", variable, "' has a category range '", category, "' with no ",
+        if (whole) "whole number" else "values", " inside it.",
+        call. = FALSE
+      )
+    }
+    numbers <- suppressWarnings(as.numeric(c(categories[!is_range], missing_codes)))
+    valid <- if (anyNA(numbers)) {
+      values[!values %in% missing_codes]
+    } else {
+      values[!as.numeric(values) %in% as.numeric(missing_codes)]
+    }
+    if (length(valid) == 0) {
+      stop(
+        "Variable '", variable, "' has a category range '", category,
+        "' in which every code is also one of its missing codes.",
+        call. = FALSE
+      )
+    }
+    valid
+  })
+  shares <- rep(proportions / lengths(codes), lengths(codes))
+  codes <- unlist(codes)
+  levels <- unique(codes)
+  list(
+    levels = levels,
+    proportions = vapply(levels, function(level) sum(shares[codes == level]), numeric(1), USE.NAMES = FALSE)
+  )
+}
+
+#' @noRd
+.recodeflow_missing <- function(details, variable = "<unknown>", rtype = "double") {
   if (is.null(details) || nrow(details) == 0 || !"recEnd" %in% names(details)) {
     return(list(codes = character(0), proportions = numeric(0)))
   }
@@ -285,7 +415,8 @@
   .expand_range_missing_codes(
     missing_rows$recStart,
     as.numeric(proportions),
-    variable
+    variable,
+    rtype
   )
 }
 
@@ -382,7 +513,7 @@
   kind <- .recodeflow_variable_kind(var_row)
   rtype <- .recodeflow_rtype(var_row, kind)
   provenance <- .recodeflow_provenance(variable, databaseStart)
-  missing <- .recodeflow_missing(details, variable)
+  missing <- .recodeflow_missing(details, variable, rtype)
   garbage_rules <- .recodeflow_garbage_rules(var_row)
 
   # Formula-type construction takes precedence over the kind dispatch below
@@ -413,13 +544,18 @@
     categorical_missing <- .expand_range_missing_codes(
       names(proportions$missing),
       as.numeric(unlist(proportions$missing, use.names = FALSE)),
-      variable
+      variable,
+      rtype
+    )
+    valid <- .expand_category_codes(
+      proportions$categories, proportions$category_proportions,
+      categorical_missing$codes, variable, rtype
     )
 
     return(mock_spec_categorical(
       name = variable,
-      levels = proportions$categories,
-      proportions = proportions$category_proportions,
+      levels = valid$levels,
+      proportions = valid$proportions,
       rtype = rtype,
       missing_codes = categorical_missing$codes,
       missing_proportions = categorical_missing$proportions,
@@ -512,8 +648,11 @@
 #' This adapter preserves recodeflow semantics instead of treating metadata as a
 #' generic table. It uses exact role and `databaseStart` token matching, parses
 #' valid ranges from `recStart`, classifies missing codes from `recEnd` values
-#' that begin with `NA::` (expanding an integer range such as `[997,999]` into
-#' its individual codes, with the row's proportion split equally), preserves
+#' that begin with `NA::` (expanding a range such as `[997,999]` or
+#' `[999.97,999.99]` into its individual codes, at the number of decimals
+#' written, with the row's proportion split equally), expands category ranges
+#' such as `[3,5]` or `[3,6)` into codes in the same way (at most 100 evenly
+#' spaced codes for each range), preserves other
 #' categorical levels and proportions, carries
 #' `garbage_*` settings into `garbage_rules`, and builds a survival date
 #' ([mock_spec_survival()]) from any date row that sets `anchor`, reading
@@ -523,7 +662,8 @@
 #'
 #' By default, variables identified by `DerivedVar::` or `Func::` rows are
 #' excluded because they should be evaluated after raw mock variables are
-#' generated. Set `exclude_derived = FALSE` only when you want those rows to
+#' generated. When `databaseStart` is given, only that database's rows count, so
+#' a variable that is derived in another database is still included. Set `exclude_derived = FALSE` only when you want those rows to
 #' appear in the adapter input and fail or be handled by later formula support.
 #'
 #' CSV path inputs are read with `stringsAsFactors = FALSE`,
@@ -604,7 +744,12 @@ mock_spec_from_recodeflow <- function(variables,
   }
 
   if (isTRUE(exclude_derived) && !is.null(variable_details)) {
-    derived <- identify_derived_vars(variables, variable_details)
+    # A variable can be derived in one database and asked directly in another
+    # (#70), so only the requested database's rows count.
+    derived <- identify_derived_vars(
+      variables,
+      .filter_recodeflow_by_database(variable_details, databaseStart)
+    )
 
     # D6 carve-out (#39, Phase A): a DerivedVar::/Func:: variable carrying a
     # non-blank mockFormula is intentionally generated by

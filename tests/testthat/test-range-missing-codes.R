@@ -80,19 +80,48 @@ test_that("categorical output never contains a literal bracketed code", {
   expect_true(all(c("7", "8", "9") %in% result$smoke))
 })
 
-test_that("a non-integer range missing code fails with a message naming the fix", {
+test_that("a decimal range missing code expands at the precision written (#69)", {
+  expected <- list(
+    "[999.97,999.99]" = c("999.97", "999.98", "999.99"),
+    "[999.7,999.9]" = c("999.7", "999.8", "999.9"),
+    "[99.997,99.999]" = c("99.997", "99.998", "99.999"),
+    "[9.90,10.00]" = as.character(c(9.9, 9.91, 9.92, 9.93, 9.94, 9.95, 9.96, 9.97, 9.98, 9.99, 10))
+  )
+  for (range in names(expected)) {
+    md <- range_continuous_metadata(missing_start = range)
+    md$variables$rType <- "double"
+    spec <- mock_spec_from_recodeflow(md$variables, md$variable_details)
+    expect_identical(spec$variables$age$missing_codes, c("996", expected[[range]]), info = range)
+    expect_equal(sum(spec$variables$age$missing_proportions), 0.14, info = range)
+  }
+})
+
+test_that("generated decimal codes equal the metadata values exactly (#69)", {
+  md <- range_continuous_metadata(missing_start = "[999.97,999.99]")
+  md$variables$rType <- "double"
+  result <- create_mock_data("study", md$variables, md$variable_details, n = 3000, seed = 1)
+  expect_setequal(unique(result$age[result$age > 996]), c(999.97, 999.98, 999.99))
+  diagnostics <- attr(result, "mockdata_diagnostics")$variables$age
+  expect_setequal(diagnostics$assigned_missing_codes, c("996", "999.97", "999.98", "999.99"))
+})
+
+test_that("a missing-code range that cannot be listed fails and names the fix", {
+  for (range in c("(999.7,999.9]", "[999.7,inf)", "[996]", "[1.001,999.999]")) {
+    md <- range_continuous_metadata(missing_start = range)
+    md$variables$rType <- "double"
+    expect_error(
+      mock_spec_from_recodeflow(md$variables, md$variable_details),
+      paste0("Variable 'age' has a range missing code '", range, "'"),
+      fixed = TRUE, info = range
+    )
+  }
+})
+
+test_that("decimal missing codes on an integer variable fail instead of being rounded", {
   md <- range_continuous_metadata(missing_start = "[99.6,99.9]")
   expect_error(
     mock_spec_from_recodeflow(md$variables, md$variable_details),
-    "Variable 'age' has a range missing code '\\[99.6,99.9\\]' that is not an integer range"
-  )
-})
-
-test_that("an unparseable bracketed missing code fails rather than passing through literally", {
-  md <- range_continuous_metadata(missing_start = "[996]")
-  expect_error(
-    mock_spec_from_recodeflow(md$variables, md$variable_details),
-    "has a range missing code '\\[996\\]' that is not an integer range"
+    "Variable 'age'.*\\[99.6,99.9\\].*rType.*integer"
   )
 })
 
@@ -118,4 +147,23 @@ test_that("the minimal example's non-survival variables generate via the v0.4 pi
   )
   expect_true(all(c("age", "smoking", "BMI", "height", "weight") %in% names(result)))
   expect_true(any(result$BMI %in% c(997, 998, 999)))
+})
+
+test_that("the precision written is kept when both ends are whole numbers", {
+  tenths <- .expand_range_missing_codes("[997.0,998.0]", 1, "age")
+  expect_equal(tenths$codes, c("997", "997.1", "997.2", "997.3", "997.4", "997.5",
+                               "997.6", "997.7", "997.8", "997.9", "998"))
+  # An integer variable cannot hold tenths, and whole numbers lose nothing.
+  whole <- .expand_range_missing_codes("[997.0,999.0]", 1, "age", rtype = "integer")
+  expect_equal(whole$codes, c("997", "998", "999"))
+})
+
+test_that("a single decimal missing code on an integer variable also fails", {
+  expect_error(
+    .expand_range_missing_codes(c("997", "999.7"), c(0.1, 0.1), "age", rtype = "integer"),
+    "'age'.*'999.7'.*rType is integer"
+  )
+  kept <- .expand_range_missing_codes(c("997.0", "NA"), c(0.1, 0.1), "age", rtype = "integer")
+  expect_equal(kept$codes, c("997.0", "NA"))
+  expect_equal(.expand_range_missing_codes("999.7", 0.1, "age", rtype = "double")$codes, "999.7")
 })

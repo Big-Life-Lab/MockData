@@ -1,3 +1,30 @@
+# MockData (development version)
+
+## New features
+
+- `create_mock_data()` gains `column_names`. Use `column_names = "source"` to
+  name columns after the source variables in `variableStart`, so that
+  `recodeflow::rec_with_table()` can recode the mock data. Numeric codes are
+  returned as numbers and not as factors. When variables share a source, the
+  values come from the one that covers the most of the codes they list. A
+  warning names any variable that cannot read some of the values, and any
+  worksheet rows that the column never reaches. It is an error if two of them
+  have no valid values in common. The default is `"harmonized"`.
+  (#67)
+
+## Bug fixes
+
+- Category ranges, such as `[3,5]` or `[3,6)`, now give separate codes. The text
+  of the range used to be written into the data. Seeded values change for
+  variables with such ranges. A range with no codes inside it, such as `(3,3)`,
+  is now an error. (#68)
+- Missing-code ranges with decimals, such as `[999.97,999.99]`, now expand to
+  their individual codes. They used to stop generation of the whole dataset.
+  On a variable with `rType = "integer"` they are still an error, because the
+  codes would be rounded. (#69)
+- A variable that is derived in one database but not in another is now generated
+  where it is not derived. It used to be excluded everywhere. (#70)
+
 # MockData 0.5.0 (2026-09-27)
 
 ## Breaking changes

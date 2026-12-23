@@ -214,8 +214,12 @@
 #'   generation. When FALSE, those errors are converted to warnings and the
 #'   affected variable is skipped.
 #' @param verbose Logical. Whether to print progress messages (default FALSE).
+#' @param column_names Character. `"harmonized"` (default) names each column
+#'   after its `variable`. `"source"` uses the name in `variableStart`, which is
+#'   the name `recodeflow::rec_with_table()` looks for. See Details.
 #'
-#' @return Data frame with n rows and one column per enabled variable. When the
+#' @return Data frame with n rows and one column per enabled variable (fewer
+#'   when `column_names = "source"` and variables share a source). When the
 #'   v0.4 `mock_spec` path is used, the result also carries a
 #'   `mockdata_diagnostics` attribute from [postprocess_mock_data()]. Legacy
 #'   fallback paths return plain data frames without that attribute.
@@ -256,6 +260,22 @@
 #'     - Merge result into data frame
 #'   \item Return complete dataset
 #' }
+#'
+#' **Source names**: With `column_names = "source"`, the name comes from
+#' `variableStart` in `variable_details`, or in `variables` if the details have
+#' none. An entry for the database (`cycle1::SMKA_1`) is used before a default
+#' (`[SMK]`). A variable with a blank `variableStart`, or one that combines
+#' several source variables, keeps its own name. Columns of numeric codes are
+#' returned as numbers, as in survey files, because `rec_with_table()` reads a
+#' factor by the position of its levels.
+#'
+#' When several variables share a source, one column is returned and a message
+#' lists the others. Its values come from the variable that covers the most of the
+#' codes that they all list, whatever the order of the worksheet. A warning names
+#' any variable that cannot read some of the values, and any worksheet rows that
+#' the column never reaches. A row counts as reached if one value falls inside its
+#' range, so values near the ends of a long range may be absent. Variables that
+#' have no valid values in common are an error.
 #'
 #' **Fallback mode**: If variable_details = NULL, uses simple default generators
 #' for enabled variables (two-category categorical values, continuous values from
@@ -316,7 +336,13 @@ create_mock_data <- function(databaseStart,
                              n = 1000,
                              seed = NULL,
                              validate = TRUE,
-                             verbose = FALSE) {
+                             verbose = FALSE,
+                             column_names = c("harmonized", "source")) {
+
+  if (!is.character(column_names) || !all(column_names %in% c("harmonized", "source"))) {
+    stop("column_names must be \"harmonized\" or \"source\".", call. = FALSE)
+  }
+  column_names <- column_names[1]
 
   if (missing(databaseStart)) {
     stop(
@@ -337,6 +363,10 @@ create_mock_data <- function(databaseStart,
   }
 
   variables <- .migrate_garbage_aliases(variables)
+  name_columns <- function(data) {
+    if (column_names == "harmonized") return(data)
+    .use_source_names(data, variables, variable_details, databaseStart)
+  }
 
   # ========== VALIDATE INPUT ==========
 
@@ -374,7 +404,7 @@ create_mock_data <- function(databaseStart,
     )
 
     if (!is.null(v04_result)) {
-      return(v04_result)
+      return(name_columns(v04_result))
     }
 
     message(
@@ -420,7 +450,12 @@ create_mock_data <- function(databaseStart,
 
   # Exclude derived variables (identified by DerivedVar:: and Func:: patterns)
   if (!is.null(variable_details)) {
-    derived_vars <- identify_derived_vars(enabled_vars, variable_details)
+    # Only the requested database's rows count, as in the v0.4 adapter (#70).
+    database_details <- variable_details
+    if ("databaseStart" %in% names(variable_details)) {
+      database_details <- .filter_recodeflow_by_database(variable_details, databaseStart)
+    }
+    derived_vars <- identify_derived_vars(enabled_vars, database_details)
 
     if (length(derived_vars) > 0) {
       if (verbose) {
@@ -604,5 +639,5 @@ create_mock_data <- function(databaseStart,
             paste(skipped_vars, collapse = ", "))
   }
 
-  return(df_mock)
+  return(name_columns(df_mock))
 }
