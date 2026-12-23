@@ -120,3 +120,28 @@ test_that("an empty data frame gives an empty column", {
   expect_equal(nrow(out), 0)
   expect_true("age" %in% names(out))
 })
+
+test_that("text cannot get around a numeric range", {
+  d <- data.frame(g = 1)
+  r <- data.frame(code = 1, low = 1, high = 10)
+  for (value in list("42", "7", factor("7"))) {
+    w <- data.frame(code = 1, value = value, weight = 1)
+    expect_error(draw_within_group(d, "g", "age", r, weights = w, seed = 1), "Group 1 .*range.*numbers")
+  }
+  # A group without a range may still be split into text categories.
+  w <- data.frame(code = 1, value = "separated", weight = 1)
+  expect_equal(draw_within_group(d, "g", "marital", weights = w, seed = 1)$marital, "separated")
+  expect_equal(draw_within_group(d, "g", "marital", r[0, ], weights = w, seed = 1)$marital, "separated")
+})
+
+test_that("similar names give unrelated draws", {
+  d <- data.frame(g = rep(1, 10000))
+  r <- data.frame(code = 1, low = 1, high = 10)
+  draw <- function(name) draw_within_group(d, "g", name, r, seed = 1)[[name]]
+  expect_lt(abs(cor(draw("Aa"), draw("BB"))), 0.05)
+  names <- c(outer(c(letters, LETTERS), c(letters, LETTERS, 0:9), paste0))
+  names <- c(names, paste0("var_", 1:5000), paste0(names, "_1"))
+  seeds <- vapply(names, function(name) .seed_for(1, name), numeric(1))
+  expect_equal(anyDuplicated(seeds), 0)
+  expect_true(all(seeds == floor(seeds) & seeds >= 0 & seeds < 2147483647))
+})

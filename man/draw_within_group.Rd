@@ -29,8 +29,9 @@ Use \code{NA} for a group with no highest value; it then needs weights.}
 \item{weights}{Optional data frame with columns \code{code}, \code{value} and \code{weight},
 and one row for each value a group can take. Weights need not add to 1. Any
 other column must also be a column of \code{data}, such as sex, and the weights
-then apply to people with the same value of it. Values may be text, which
-lets one public category be split into several detailed ones.}
+then apply to people with the same value of it. Values may be text for groups
+without a range, which lets one public category be split into several detailed
+ones.}
 
 \item{missing_codes}{Optional named vector that gives the detailed code for
 each missing code in the group column, such as \code{c("96" = 996)}. \code{NA} always

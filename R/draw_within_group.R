@@ -8,12 +8,14 @@
 #' @noRd
 # A seed for one variable, made from the user's seed and the variable's name.
 # Without it, two variables drawn with the same seed would use the same random
-# numbers and be perfectly correlated.
+# numbers and be perfectly correlated. The multiplier is larger than any character
+# code, so that short, similar names such as "Aa" and "BB" get different seeds, and
+# small enough that every product is an exact whole number.
 .seed_for <- function(seed, name) {
   if (is.null(seed) || !is.numeric(seed) || length(seed) != 1 || is.na(seed)) {
     return(seed)
   }
-  Reduce(function(hash, code) (hash * 31 + code) %% 2147483647, utf8ToInt(name), seed %% 2147483647)
+  Reduce(function(hash, code) (hash * 1664525 + code) %% 2147483647, utf8ToInt(name), seed %% 2147483647)
 }
 
 #' @noRd
@@ -64,6 +66,10 @@
   if (any(repeated)) .group_error(weights$code[repeated][1], "lists a value more than once.")
   if (is.null(ranges)) return(invisible(NULL))
   limits <- ranges[match(weights$code, as.character(ranges$code)), ]
+  has_range <- !is.na(limits$code)
+  if (!is.numeric(weights$value) && any(has_range)) {
+    .group_error(weights$code[has_range][1], "has a range, so its values in weights must be numbers.")
+  }
   if (!is.numeric(weights$value)) return(invisible(NULL))
   outside <- (weights$value < limits$low) %in% TRUE | (weights$value > limits$high) %in% TRUE
   if (any(outside)) {
@@ -89,8 +95,9 @@
 #' @param weights Optional data frame with columns `code`, `value` and `weight`,
 #'   and one row for each value a group can take. Weights need not add to 1. Any
 #'   other column must also be a column of `data`, such as sex, and the weights
-#'   then apply to people with the same value of it. Values may be text, which
-#'   lets one public category be split into several detailed ones.
+#'   then apply to people with the same value of it. Values may be text for groups
+#'   without a range, which lets one public category be split into several detailed
+#'   ones.
 #' @param missing_codes Optional named vector that gives the detailed code for
 #'   each missing code in the group column, such as `c("96" = 996)`. `NA` always
 #'   stays `NA`. Any other code without a range or weights is an error.
