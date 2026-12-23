@@ -44,7 +44,7 @@ other operations drop attributes, so read the records first.
 \item \code{missing_code_unlistable}: A range of missing codes cannot be listed as separate codes.
 \item \code{missing_code_rounded}: Decimal missing codes on an integer variable would be rounded.
 \item \code{number_unreadable}: A cell that should hold a number does not.
-\item \code{type_unsupported}: The variable type is missing or not supported.
+\item \code{type_unsupported}: The variable type is missing, not supported, or does not suit the codes.
 \item \code{setting_invalid}: Another setting is not valid, such as a proportion.
 \item \code{anchor_missing}: A survival date has no \code{anchor}.
 \item \code{dependency_skipped}: The variable needs another variable that was skipped.

@@ -337,6 +337,16 @@ test_that("an output type that cannot be generated is skipped or listed by name"
   expect_equal(ids_of(data), expected)
 })
 
+test_that("a variable whose codes do not suit its type is skipped by name", {
+  variables <- log_variables(c("ok", "a"), "Categorical")
+  variables$rType <- "integer"
+  details <- log_details(rep(c("ok", "a"), each = 2), c("1", "2", "1", "2147483648"), c("1", "2"))
+  data <- suppressWarnings(run(variables, details, on_problem = "skip"))
+
+  expect_named(data, "ok")
+  expect_equal(ids_of(data), c(a = "type_unsupported"))
+})
+
 test_that("problems between variables name the variable and keep the advice", {
   problems_of <- function(formula) {
     variables <- log_variables(c("a", "b"))

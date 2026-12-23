@@ -24,7 +24,7 @@
   missing_code_unlistable = "A range of missing codes cannot be listed as separate codes.",
   missing_code_rounded = "Decimal missing codes on an integer variable would be rounded.",
   number_unreadable = "A cell that should hold a number does not.",
-  type_unsupported = "The variable type is missing or not supported.",
+  type_unsupported = "The variable type is missing, not supported, or does not suit the codes.",
   setting_invalid = "Another setting is not valid, such as a proportion.",
   anchor_missing = "A survival date has no `anchor`.",
   dependency_skipped = "The variable needs another variable that was skipped.",

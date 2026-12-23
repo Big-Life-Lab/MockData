@@ -969,8 +969,9 @@ print.mock_spec_validation_result <- function(x, ...) {
 )
 
 #' @noRd
-# An output type, or categories, that would stop the generator. It works on one
-# variable at a time, so they are checked here for one error to list them all.
+# An output type, or codes, that would stop the generator or be changed by it. It
+# works on one variable at a time, so they are checked here for one error to list
+# them all.
 .validate_rtype <- function(variable) {
   allowed <- .mock_spec_rtypes[[variable$type]]
   label <- paste0("Variable '", variable$name, "' ")
@@ -983,26 +984,50 @@ print.mock_spec_validation_result <- function(x, ...) {
       " variable cannot use. Use one of: ", paste(allowed, collapse = ", "), "."
     )))
   }
-  if (variable$type != "categorical" || variable$rtype %in% c("factor", "character")) {
-    return(character(0))
+  errors <- character(0)
+  check <- function(codes, proportions, what, advice) {
+    codes <- as.character(codes)
+    # Only codes that can be drawn matter.
+    if (length(proportions) == length(codes)) codes <- codes[!proportions %in% 0]
+    unsuited <- codes[!.code_suits(codes, variable$rtype)]
+    if (length(unsuited) > 0) {
+      errors <<- c(errors, type_unsupported = paste0(
+        label, "has ", what, " that do not suit its rType '", variable$rtype, "', such as '",
+        unsuited[1], "'. ", advice
+      ))
+    }
   }
-  # Only categories that can be drawn matter.
-  levels <- as.character(variable$levels)
-  if (length(variable$proportions) == length(levels)) {
-    levels <- levels[!variable$proportions %in% 0]
+  if (variable$type == "categorical") {
+    check(variable$levels, variable$proportions, "categories",
+          "Use rType = \"factor\", or correct the categories.")
   }
-  suits <- if (variable$rtype == "logical") {
-    levels %in% c("TRUE", "FALSE", "true", "false", "1", "0")
-  } else {
-    !is.na(suppressWarnings(as.numeric(levels)))
+  check(variable$missing_codes, variable$missing_proportions, "missing codes",
+        "Correct the codes or the rType.")
+  errors
+}
+
+#' @noRd
+# Can each code be held in this output type without being changed or lost?
+.code_suits <- function(codes, rtype) {
+  if (rtype == "logical") {
+    return(codes %in% c("TRUE", "FALSE", "true", "false", "1", "0"))
   }
-  if (all(suits)) {
-    return(character(0))
+  if (!rtype %in% c("integer", "double", "numeric")) {
+    return(rep(TRUE, length(codes)))
   }
-  paste0(
-    label, "has categories that do not suit its rType '", variable$rtype, "', such as '",
-    levels[!suits][1], "'. Use rType = \"factor\", or correct the categories."
-  )
+  numbers <- suppressWarnings(as.numeric(codes))
+  suits <- is.finite(numbers)
+  if (rtype == "integer") {
+    suits <- suits & numbers == trunc(numbers) & abs(numbers) <= .Machine$integer.max
+  }
+  suits
+}
+
+#' @noRd
+# The usual output type of each type of variable.
+.usual_rtype <- function(type) {
+  usual <- c(categorical = "factor", date = "date", survival = "date")
+  if (type %in% names(usual)) usual[[type]] else "double"
 }
 
 #' @noRd
@@ -1135,6 +1160,16 @@ print.mock_spec_validation_result <- function(x, ...) {
 
   if (!inherits(variable, "mock_spec_variable")) {
     return("All mock_spec variables must inherit from mock_spec_variable.")
+  }
+
+  # The checks below need one output type. If there is none, say so and carry on
+  # with the usual one, so that other problems are still found.
+  if (!.is_non_empty_string(variable$rtype)) {
+    usual <- .usual_rtype(variable$type)
+    errors <- c(errors, type_unsupported = paste0(
+      "Variable '", variable$name, "' needs one rType, such as '", usual, "'."
+    ))
+    variable$rtype <- usual
   }
 
   errors <- c(errors, .validate_missing_spec(variable))

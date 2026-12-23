@@ -157,3 +157,13 @@ test_that("the precision written is kept when both ends are whole numbers", {
   whole <- .expand_range_missing_codes("[997.0,999.0]", 1, "age", rtype = "integer")
   expect_equal(whole$codes, c("997", "998", "999"))
 })
+
+test_that("a single decimal missing code on an integer variable also fails", {
+  expect_error(
+    .expand_range_missing_codes(c("997", "999.7"), c(0.1, 0.1), "age", rtype = "integer"),
+    "'age'.*'999.7'.*rType is integer"
+  )
+  kept <- .expand_range_missing_codes(c("997.0", "NA"), c(0.1, 0.1), "age", rtype = "integer")
+  expect_equal(kept$codes, c("997.0", "NA"))
+  expect_equal(.expand_range_missing_codes("999.7", 0.1, "age", rtype = "double")$codes, "999.7")
+})
