@@ -246,3 +246,48 @@ test_that("garbage values stay inside the open ends of a range", {
   expect_equal(unique(data$a[data$a < 10]), 2L)
   expect_setequal(data$b[data$b < 10], 2:3)
 })
+
+test_that("integer categories that would change or be lost are listed", {
+  variables <- problem_variables(c("cut", "large", "endless", "fine"), "Categorical")
+  variables$rType <- c("integer", "integer", "double", "integer")
+  details <- problem_details(
+    rep(variables$variable, each = 2), c("1.1", "1.9", "1", "2147483648", "1", "Inf", "1.0", "-2"), "1"
+  )
+  problems <- catch_problems(mock_spec_from_recodeflow(variables, details))$problems
+
+  expect_equal(problems$where, c("cut", "large", "endless"))
+  expect_match(problems$problem[1], "'1.1'")
+  expect_match(problems$problem[2], "'2147483648'")
+
+  # A category that is never drawn does not matter.
+  expect_s3_class(
+    mock_categorical("a", levels = c("1", "1.5"), proportions = c(1, 0), rtype = "integer"), "mock_spec"
+  )
+})
+
+test_that("missing codes that do not suit the output type are listed", {
+  variables <- problem_variables(c("a", "b"))
+  details <- problem_details(rep(c("a", "b"), each = 2), c("[1,8]", "refused", "[1,8]", "99"), c("copy", "NA::b"))
+  details$proportion <- c(0.9, 0.1)
+  problems <- catch_problems(mock_spec_from_recodeflow(variables, details))$problems
+
+  expect_equal(problems$where, "a")
+  expect_match(problems$problem, "missing codes that do not suit its rType 'double', such as 'refused'")
+})
+
+test_that("a malformed output type is reported with the other problems", {
+  for (rtype in list(NULL, c("double", "integer"), NA_character_, "")) {
+    spec <- mock_spec(
+      mock_spec_continuous("x", c(1, 5), rtype = rtype),
+      mock_spec_categorical("g", c("1", "2"), rtype = rtype),
+      mock_spec_formula("f", "x + 1", rtype = rtype),
+      mock_spec_continuous("y", c(4, 1)),
+      validate = FALSE
+    )
+    errors <- validate_mock_spec(spec, strict = FALSE)$errors
+    expect_length(errors, 4)
+    expect_match(errors[1:3], "'(x|g|f)' needs one rType, such as '(double|factor)'")
+    expect_match(errors[4], "'y' range lower bound")
+    expect_error(validate_mock_spec(spec), "'x' needs one rType.*'y' range lower bound")
+  }
+})
