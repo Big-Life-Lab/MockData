@@ -118,8 +118,10 @@ factor by the position of its levels.
 When several variables share a source, one column is returned and a message
 lists the others. Its values come from the variable that covers the most of the
 codes that they all list, whatever the order of the worksheet. A warning names
-any variable that cannot read some of the values. Variables that have no
-values in common are an error.
+any variable that cannot read some of the values, and any worksheet rows that
+the column never reaches. A row counts as reached if one value falls inside its
+range, so values near the ends of a long range may be absent. Variables that
+have no valid values in common are an error.
 
 \strong{Fallback mode}: If variable_details = NULL, uses simple default generators
 for enabled variables (two-category categorical values, continuous values from
