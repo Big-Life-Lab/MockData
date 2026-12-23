@@ -11,9 +11,22 @@
   worksheet rows that the column never reaches. It is an error if two of them
   have no valid values in common. The default is `"harmonized"`.
   (#67)
+- `create_mock_data()` and `mock_spec_from_recodeflow()` now try every variable
+  before stopping. One error lists all the variables that cannot be generated,
+  with the reason for each. They used to stop at the first. The error has class
+  `mockdata_problems` and carries the list as a data frame. (#72)
+- Garbage settings are checked before any data are generated: the proportions,
+  alone and together, whether the range can be read and is in order, and whether
+  it holds a value that suits the variable. Direct `mock_spec()` calls are
+  checked too. A negative proportion without a range used to be ignored and is
+  now an error. (#72)
+- An `rType` that the variable cannot have, and categories that do not suit it,
+  are also found before any data are generated. (#72)
 
 ## Bug fixes
 
+- Garbage values for whole numbers and dates stay inside a range with open ends.
+  `[200,300)` could give 300. Seeded garbage values may change for such ranges.
 - Category ranges, such as `[3,5]` or `[3,6)`, now give separate codes. The text
   of the range used to be written into the data. Seeded values change for
   variables with such ranges. A range with no codes inside it, such as `(3,3)`,
